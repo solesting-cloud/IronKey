@@ -5,6 +5,9 @@
     public static int i(...);
 }
 
+# Keep IronKey model/data/security classes intact under R8
+-keep class com.ironkey.app.** { *; }
+
 # SQLCipher
 -keep class net.zetetic.** { *; }
 -keep class net.zetetic.database.** { *; }
@@ -15,9 +18,11 @@
 -dontwarn org.bouncycastle.**
 
 # Room
--keep class * extends androidx.room.RoomDatabase
--keep @androidx.room.Entity class *
+-keep class * extends androidx.room.RoomDatabase { *; }
+-keep @androidx.room.Entity class * { *; }
+-keep @androidx.room.Dao interface * { *; }
 -dontwarn androidx.room.paging.**
 
-# Autofill
--keep class com.ironkey.app.autofill.** { *; }
+# ZXing & CameraX
+-keep class com.google.zxing.** { *; }
+-dontwarn com.google.zxing.**

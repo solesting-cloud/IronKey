@@ -37,9 +37,9 @@ fun SettingsScreen(
     activity: FragmentActivity,
     session: VaultSessionManager,
     trashEntries: List<VaultEntry>,
-    onExportDriveFile: (CharArray) -> Unit,
-    onQuickSyncLinkedDrive: (CharArray) -> Unit,
-    onImportDriveFile: (CharArray) -> Unit,
+    onShareToGoogleDrive: (CharArray) -> Unit,
+    onExportLocalFile: (CharArray) -> Unit,
+    onImportIronKeyFile: (CharArray) -> Unit,
     onImportExcelOrCsv: () -> Unit,
     onRestoreTrash: (String) -> Unit,
     onEmptyTrash: () -> Unit,
@@ -48,7 +48,7 @@ fun SettingsScreen(
     val config by session.preferences.configFlow.collectAsState(initial = null)
     val scope = rememberCoroutineScope()
 
-    var passwordDialogMode by remember { mutableStateOf<String?>(null) } // "EXPORT", "SYNC", "IMPORT"
+    var passwordDialogMode by remember { mutableStateOf<String?>(null) } // "DRIVE", "LOCAL", "IMPORT"
     var dialogPassword by remember { mutableStateOf("") }
     var showChangeMasterDialog by remember { mutableStateOf(false) }
     var showTrashDialog by remember { mutableStateOf(false) }
@@ -97,7 +97,7 @@ fun SettingsScreen(
     ) {
         Text("IMPOSTAZIONI", style = MaterialTheme.typography.headlineSmall)
 
-        // 1. GOOGLE DRIVE & PC FILE SYNC (SAF - ZERO INTERNET)
+        // 1. GOOGLE DRIVE & PC FILE SYNC (ZERO INTERNET)
         IronCard(modifier = Modifier.fillMaxWidth(), borderColor = IronColors.CyanAccent) {
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -106,7 +106,7 @@ fun SettingsScreen(
                     Text("Google Drive & File PC (.ironkey)", style = MaterialTheme.typography.titleMedium)
                 }
                 Text(
-                    "Salva un singolo file cifrato AES-256-GCM direttamente su Google Drive tramite il selettore di sistema Android (zero permessi Internet). Apribile sul PC con IronKey-PC-Viewer.html.",
+                    "Crea il file cifrato AES-256-GCM e invialo a Google Drive tramite 'Salva su Drive' (zero permessi Internet nell'app). Sul PC aprilo con IronKey-PC-Viewer.html.",
                     style = MaterialTheme.typography.bodySmall
                 )
 
@@ -114,31 +114,29 @@ fun SettingsScreen(
                 if (lastSync > 0L) {
                     val fmt = remember { SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.ITALY) }
                     Text(
-                        "Ultimo salvataggio: ${fmt.format(Date(lastSync))}",
+                        "Ultimo export: ${fmt.format(Date(lastSync))}",
                         style = MaterialTheme.typography.labelMedium,
                         color = IronColors.Emerald
                     )
                 }
 
-                if (!config?.linkedSyncUri.isNullOrBlank()) {
-                    Button(
-                        onClick = { passwordDialogMode = "SYNC"; dialogPassword = "" },
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(10.dp)
-                    ) {
-                        Icon(Icons.Rounded.Sync, contentDescription = null)
-                        Spacer(Modifier.width(8.dp))
-                        Text("Aggiorna File Collegato (Drive)", fontWeight = FontWeight.Bold)
-                    }
+                Button(
+                    onClick = { passwordDialogMode = "DRIVE"; dialogPassword = "" },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(10.dp)
+                ) {
+                    Icon(Icons.Rounded.CloudUpload, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Salva su Google Drive (.ironkey)", fontWeight = FontWeight.Bold)
                 }
 
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(
-                        onClick = { passwordDialogMode = "EXPORT"; dialogPassword = "" },
+                        onClick = { passwordDialogMode = "LOCAL"; dialogPassword = "" },
                         modifier = Modifier.weight(1f),
                         shape = RoundedCornerShape(10.dp)
                     ) {
-                        Text("Esporta .ironkey")
+                        Text("Salva su Telefono")
                     }
                     OutlinedButton(
                         onClick = { passwordDialogMode = "IMPORT"; dialogPassword = "" },
@@ -151,16 +149,16 @@ fun SettingsScreen(
             }
         }
 
-        // 2. IMPORTAZIONE DA EXCEL (.xlsx / .csv)
+        // 2. IMPORTAZIONE DA EXCEL (.xlsx / .xls / .csv / Google Sheets)
         IronCard(modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Rounded.TableChart, contentDescription = null, tint = IronColors.Emerald)
                     Spacer(Modifier.width(8.dp))
-                    Text("Importa da Excel (.xlsx / .csv)", style = MaterialTheme.typography.titleMedium)
+                    Text("Importa da Excel (.xlsx / .xls / .csv)", style = MaterialTheme.typography.titleMedium)
                 }
                 Text(
-                    "Importa in blocco le password annotate su Excel. Colonne consigliate: Titolo | Username | Password | Sito | Categoria | Note (funziona anche con Chrome/Bitwarden CSV).",
+                    "Importa in blocco le password annotate su Excel o Fogli Google. Colonne consigliate: Titolo | Username | Password | Sito | Categoria | Note.",
                     style = MaterialTheme.typography.bodySmall
                 )
                 OutlinedButton(
@@ -170,7 +168,7 @@ fun SettingsScreen(
                 ) {
                     Icon(Icons.Rounded.UploadFile, contentDescription = null, tint = IronColors.Emerald)
                     Spacer(Modifier.width(8.dp))
-                    Text("Seleziona File Excel (.xlsx / .csv)", color = IronColors.Emerald)
+                    Text("Seleziona File Excel / CSV", color = IronColors.Emerald)
                 }
             }
         }
@@ -273,7 +271,6 @@ fun SettingsScreen(
         }
     }
 
-    // Password prompt for Export / Sync / Import
     if (passwordDialogMode != null) {
         AlertDialog(
             onDismissRequest = { passwordDialogMode = null },
@@ -288,7 +285,7 @@ fun SettingsScreen(
             text = {
                 Column {
                     Text(
-                        "Inserisci la Master Password (o una password dedicata) usata per cifrare/decifrare il file su Google Drive e PC.",
+                        "Inserisci la Master Password (o una password dedicata) per cifrare/decifrare il file .ironkey.",
                         style = MaterialTheme.typography.bodySmall
                     )
                     Spacer(Modifier.height(10.dp))
@@ -310,9 +307,9 @@ fun SettingsScreen(
                         passwordDialogMode = null
                         dialogPassword = ""
                         when (mode) {
-                            "EXPORT" -> onExportDriveFile(chars)
-                            "SYNC" -> onQuickSyncLinkedDrive(chars)
-                            "IMPORT" -> onImportDriveFile(chars)
+                            "DRIVE" -> onShareToGoogleDrive(chars)
+                            "LOCAL" -> onExportLocalFile(chars)
+                            "IMPORT" -> onImportIronKeyFile(chars)
                         }
                     }
                 ) { Text("CONFERMA", color = IronColors.CyanAccent) }
@@ -361,7 +358,7 @@ fun SettingsScreen(
                         }
                         res.onSuccess {
                             showChangeMasterDialog = false
-                            onShowMessage("Master Password aggiornata (DEK ri-incapsulata)")
+                            onShowMessage("Master Password aggiornata")
                         }.onFailure { err = it.message }
                     }
                 }) { Text("AGGIORNA", color = IronColors.CyanAccent) }

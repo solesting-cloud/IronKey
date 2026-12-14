@@ -17,6 +17,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
+import androidx.core.content.FileProvider
 import androidx.fragment.app.FragmentActivity
 import com.ironkey.app.data.EntryType
 import com.ironkey.app.data.VaultEntry
@@ -79,7 +80,9 @@ private fun IronKeyRoot(activity: FragmentActivity, app: IronKeyApp) {
     }
 
     fun showMsg(msg: String) {
-        scope.launch { snackbarHostState.showSnackbar(msg) }
+        scope.launch {
+            runCatching { snackbarHostState.showSnackbar(msg) }
+        }
     }
 
     when (vaultState) {
@@ -115,34 +118,46 @@ private fun IronKeyRoot(activity: FragmentActivity, app: IronKeyApp) {
             var scannedTotpSecret by remember { mutableStateOf<String?>(null) }
             var scannedTotpIssuer by remember { mutableStateOf<String?>(null) }
             var busyMessage by remember { mutableStateOf<String?>(null) }
+            var statusDialogTitle by remember { mutableStateOf<String?>(null) }
+            var statusDialogBody by remember { mutableStateOf<String?>(null) }
 
-            // SAF Export to Google Drive / Local Storage
-            val exportLauncher = rememberLauncherForActivityResult(
+            fun showDialog(title: String, body: String) {
+                statusDialogTitle = title
+                statusDialogBody = body
+            }
+
+            // Local SAF Export (Telefono / USB)
+            val localExportLauncher = rememberLauncherForActivityResult(
                 ActivityResultContracts.CreateDocument("application/octet-stream")
             ) { uri: Uri? ->
                 val pw = session.consumeSafPassword()
                 if (uri != null && pw != null) {
-                    runCatching {
-                        activity.contentResolver.takePersistableUriPermission(
-                            uri,
-                            Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
-                        )
-                    }
-                    busyMessage = "Cifratura e salvataggio su Drive..."
+                    busyMessage = "Cifratura e salvataggio file..."
                     scope.launch {
-                        val res = withContext(Dispatchers.IO) {
-                            val activeDao = session.dao() ?: error("Vault bloccato")
-                            val all = activeDao.getAllActiveEntries()
-                            BackupManager.exportToUri(activity, uri, all, pw)
-                        }
-                        CryptoEngine.wipe(pw)
-                        busyMessage = null
-                        res.onSuccess { count ->
-                            session.preferences.setLinkedSyncUri(uri.toString())
-                            session.preferences.updateLastSyncTimestamp()
-                            showMsg("Esportati $count elementi cifrati (.ironkey)")
-                        }.onFailure {
-                            showMsg("Errore export: ${it.message ?: "impossibile scrivere il file"}")
+                        try {
+                            val res = withContext(Dispatchers.IO) {
+                                val activeDao = session.dao() ?: error("Vault bloccato")
+                                val all = activeDao.getAllActiveEntries()
+                                BackupManager.exportToUri(activity, uri, all, pw)
+                            }
+                            busyMessage = null
+                            res.onSuccess { count ->
+                                session.preferences.updateLastSyncTimestamp()
+                                showDialog(
+                                    "Esportazione Completata",
+                                    "Salvati $count elementi nel file cifrato ironkey_vault.ironkey."
+                                )
+                            }.onFailure { err ->
+                                showDialog(
+                                    "Errore Salvataggio Locale",
+                                    err.message ?: "Impossibile scrivere il file."
+                                )
+                            }
+                        } catch (t: Throwable) {
+                            busyMessage = null
+                            showDialog("Errore Salvataggio", t.message ?: "Errore imprevisto")
+                        } finally {
+                            CryptoEngine.wipe(pw)
                         }
                     }
                 } else {
@@ -158,19 +173,32 @@ private fun IronKeyRoot(activity: FragmentActivity, app: IronKeyApp) {
                 if (uri != null && pw != null) {
                     busyMessage = "Decifratura backup .ironkey..."
                     scope.launch {
-                        val res = withContext(Dispatchers.IO) {
-                            BackupManager.importFromUri(activity, uri, pw)
-                        }
-                        CryptoEngine.wipe(pw)
-                        res.onSuccess { imported ->
-                            withContext(Dispatchers.IO) {
-                                session.dao()?.upsertAll(imported)
+                        try {
+                            val res = withContext(Dispatchers.IO) {
+                                BackupManager.importFromUri(activity, uri, pw)
                             }
+                            res.onSuccess { imported ->
+                                withContext(Dispatchers.IO) {
+                                    val activeDao = session.dao() ?: error("Vault bloccato")
+                                    activeDao.upsertAll(imported)
+                                }
+                                busyMessage = null
+                                showDialog(
+                                    "Ripristino Completato",
+                                    "Importati ${imported.size} elementi nel tuo vault IronKey."
+                                )
+                            }.onFailure { err ->
+                                busyMessage = null
+                                showDialog(
+                                    "Errore Importazione .ironkey",
+                                    err.message ?: "Password errata o file non valido."
+                                )
+                            }
+                        } catch (t: Throwable) {
                             busyMessage = null
-                            showMsg("Importati ${imported.size} elementi nel vault")
-                        }.onFailure {
-                            busyMessage = null
-                            showMsg("Errore import (password errata?): ${it.message}")
+                            showDialog("Errore Importazione", t.message ?: "Errore imprevisto")
+                        } finally {
+                            CryptoEngine.wipe(pw)
                         }
                     }
                 } else {
@@ -178,29 +206,48 @@ private fun IronKeyRoot(activity: FragmentActivity, app: IronKeyApp) {
                 }
             }
 
-            // SAF Import Excel (.xlsx) or CSV (.csv)
+            // SAF Import Excel (.xlsx / .xls / .csv / Google Sheets)
             val excelLauncher = rememberLauncherForActivityResult(
                 ActivityResultContracts.OpenDocument()
             ) { uri: Uri? ->
                 if (uri != null) {
                     busyMessage = "Lettura foglio Excel / CSV..."
                     scope.launch {
-                        val res = withContext(Dispatchers.IO) {
-                            BackupManager.importSpreadsheetFromUri(activity, uri)
-                        }
-                        res.onSuccess { imported ->
-                            withContext(Dispatchers.IO) {
-                                session.dao()?.upsertAll(imported)
+                        try {
+                            val res = withContext(Dispatchers.IO) {
+                                BackupManager.importSpreadsheetFromUri(activity, uri)
                             }
-                            busyMessage = null
-                            if (imported.isEmpty()) {
-                                showMsg("Nessuna password trovata nel foglio selezionato")
-                            } else {
-                                showMsg("Importate ${imported.size} password! Ricorda di eliminare il file Excel non cifrato.")
+                            res.onSuccess { imported ->
+                                if (imported.isEmpty()) {
+                                    busyMessage = null
+                                    showDialog(
+                                        "Nessuna Password Trovata",
+                                        "Il foglio selezionato non contiene righe valide. Assicurati che i dati siano nel foglio con colonne Titolo, Username, Password."
+                                    )
+                                } else {
+                                    withContext(Dispatchers.IO) {
+                                        val activeDao = session.dao() ?: error("Vault bloccato")
+                                        activeDao.upsertAll(imported)
+                                    }
+                                    busyMessage = null
+                                    showDialog(
+                                        "Importazione Excel Completata",
+                                        "Importate ${imported.size} password nel vault (categoria Excel).\n\nPer sicurezza, elimina il vecchio file Excel non cifrato dal telefono o da Drive."
+                                    )
+                                }
+                            }.onFailure { err ->
+                                busyMessage = null
+                                showDialog(
+                                    "Impossibile Leggere il File",
+                                    err.message ?: "Formato file non riconosciuto."
+                                )
                             }
-                        }.onFailure {
+                        } catch (t: Throwable) {
                             busyMessage = null
-                            showMsg("Errore importazione: ${it.message}")
+                            showDialog(
+                                "Errore Importazione Excel",
+                                t.message ?: "Errore durante il salvataggio nel database."
+                            )
                         }
                     }
                 }
@@ -279,35 +326,55 @@ private fun IronKeyRoot(activity: FragmentActivity, app: IronKeyApp) {
                                     activity = activity,
                                     session = session,
                                     trashEntries = trashEntries,
-                                    onExportDriveFile = { pw ->
-                                        session.prepareSafOperation(pw)
-                                        exportLauncher.launch("ironkey_vault.ironkey")
-                                    },
-                                    onQuickSyncLinkedDrive = { pw ->
-                                        val linked = config?.linkedSyncUri
-                                        if (linked.isNullOrBlank()) {
-                                            session.prepareSafOperation(pw)
-                                            exportLauncher.launch("ironkey_vault.ironkey")
-                                        } else {
-                                            busyMessage = "Aggiornamento file su Drive..."
-                                            scope.launch {
-                                                val res = withContext(Dispatchers.IO) {
+                                    onShareToGoogleDrive = { pw ->
+                                        busyMessage = "Cifratura vault per Google Drive..."
+                                        scope.launch {
+                                            try {
+                                                val fileRes = withContext(Dispatchers.IO) {
                                                     val activeDao = session.dao() ?: error("Vault bloccato")
                                                     val all = activeDao.getAllActiveEntries()
-                                                    BackupManager.exportToUri(activity, Uri.parse(linked), all, pw)
+                                                    BackupManager.exportToCacheFile(activity, all, pw)
                                                 }
-                                                CryptoEngine.wipe(pw)
                                                 busyMessage = null
-                                                res.onSuccess { count ->
+                                                fileRes.onSuccess { cacheFile ->
                                                     session.preferences.updateLastSyncTimestamp()
-                                                    showMsg("File collegato aggiornato ($count elementi)")
-                                                }.onFailure {
-                                                    showMsg("Permesso scaduto sul file: usa 'Esporta .ironkey' per ricollegarlo")
+                                                    session.suppressNextAutoLockOnce()
+                                                    val contentUri = FileProvider.getUriForFile(
+                                                        activity,
+                                                        "${activity.packageName}.fileprovider",
+                                                        cacheFile
+                                                    )
+                                                    val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                                                        type = "application/octet-stream"
+                                                        putExtra(Intent.EXTRA_STREAM, contentUri)
+                                                        putExtra(Intent.EXTRA_SUBJECT, "ironkey_vault.ironkey")
+                                                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                                    }
+                                                    activity.startActivity(
+                                                        Intent.createChooser(
+                                                            sendIntent,
+                                                            "Scegli 'Salva su Drive' per caricare su Google Drive"
+                                                        )
+                                                    )
+                                                }.onFailure { err ->
+                                                    showDialog(
+                                                        "Errore Preparazione File",
+                                                        err.message ?: "Impossibile cifrare il backup."
+                                                    )
                                                 }
+                                            } catch (t: Throwable) {
+                                                busyMessage = null
+                                                showDialog("Errore Google Drive", t.message ?: "Errore imprevisto")
+                                            } finally {
+                                                CryptoEngine.wipe(pw)
                                             }
                                         }
                                     },
-                                    onImportDriveFile = { pw ->
+                                    onExportLocalFile = { pw ->
+                                        session.prepareSafOperation(pw)
+                                        localExportLauncher.launch("ironkey_vault.ironkey")
+                                    },
+                                    onImportIronKeyFile = { pw ->
                                         session.prepareSafOperation(pw)
                                         importLauncher.launch(arrayOf("*/*"))
                                     },
@@ -316,11 +383,15 @@ private fun IronKeyRoot(activity: FragmentActivity, app: IronKeyApp) {
                                         excelLauncher.launch(arrayOf("*/*"))
                                     },
                                     onRestoreTrash = { id ->
-                                        scope.launch(Dispatchers.IO) { dao.restoreFromTrash(id) }
+                                        scope.launch(Dispatchers.IO) {
+                                            runCatching { dao.restoreFromTrash(id) }
+                                        }
                                         showMsg("Elemento ripristinato")
                                     },
                                     onEmptyTrash = {
-                                        scope.launch(Dispatchers.IO) { dao.emptyTrash() }
+                                        scope.launch(Dispatchers.IO) {
+                                            runCatching { dao.emptyTrash() }
+                                        }
                                         showMsg("Cestino svuotato")
                                     },
                                     onShowMessage = ::showMsg
@@ -343,11 +414,13 @@ private fun IronKeyRoot(activity: FragmentActivity, app: IronKeyApp) {
                                     },
                                     onToggleFavorite = {
                                         scope.launch(Dispatchers.IO) {
-                                            dao.upsert(entry.copy(isFavorite = !entry.isFavorite))
+                                            runCatching { dao.upsert(entry.copy(isFavorite = !entry.isFavorite)) }
                                         }
                                     },
                                     onMoveToTrash = {
-                                        scope.launch(Dispatchers.IO) { dao.moveToTrash(entry.id) }
+                                        scope.launch(Dispatchers.IO) {
+                                            runCatching { dao.moveToTrash(entry.id) }
+                                        }
                                         activeScreen = ActiveScreen.Tabs
                                         showMsg("Spostato nel cestino")
                                     },
@@ -369,7 +442,9 @@ private fun IronKeyRoot(activity: FragmentActivity, app: IronKeyApp) {
                                     activeScreen = ActiveScreen.QrScanner(returnToEditor = true)
                                 },
                                 onSave = { saved ->
-                                    scope.launch(Dispatchers.IO) { dao.upsert(saved) }
+                                    scope.launch(Dispatchers.IO) {
+                                        runCatching { dao.upsert(saved) }
+                                    }
                                     activeScreen = ActiveScreen.Tabs
                                     showMsg("Salvato nel vault")
                                 },
@@ -393,7 +468,9 @@ private fun IronKeyRoot(activity: FragmentActivity, app: IronKeyApp) {
                                             totpIssuer = totp.issuer,
                                             category = "2FA"
                                         )
-                                        scope.launch(Dispatchers.IO) { dao.upsert(newEntry) }
+                                        scope.launch(Dispatchers.IO) {
+                                            runCatching { dao.upsert(newEntry) }
+                                        }
                                         activeScreen = ActiveScreen.Tabs
                                         showMsg("Codice 2FA aggiunto: ${newEntry.title}")
                                     }
@@ -426,6 +503,25 @@ private fun IronKeyRoot(activity: FragmentActivity, app: IronKeyApp) {
                                 )
                             }
                         }
+                    }
+
+                    if (statusDialogTitle != null && statusDialogBody != null) {
+                        AlertDialog(
+                            onDismissRequest = {
+                                statusDialogTitle = null
+                                statusDialogBody = null
+                            },
+                            title = { Text(statusDialogTitle!!) },
+                            text = { Text(statusDialogBody!!) },
+                            confirmButton = {
+                                TextButton(onClick = {
+                                    statusDialogTitle = null
+                                    statusDialogBody = null
+                                }) {
+                                    Text("OK", color = IronColors.CyanAccent)
+                                }
+                            }
+                        )
                     }
                 }
             }

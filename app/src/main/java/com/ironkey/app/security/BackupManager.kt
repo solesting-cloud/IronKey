@@ -8,24 +8,27 @@ import com.ironkey.app.data.VaultEntry
 import org.json.JSONArray
 import org.json.JSONObject
 import org.xmlpull.v1.XmlPullParser
-import java.io.BufferedOutputStream
 import java.io.ByteArrayInputStream
+import java.io.File
+import java.io.FileOutputStream
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.nio.charset.CharacterCodingException
+import java.nio.charset.CodingErrorAction
 import java.util.zip.ZipInputStream
 
 /**
- * Portable .ironkey encrypted container format (v1) + native Excel (.xlsx) & CSV importer.
+ * Portable .ironkey encrypted container format (v1) + universal Excel (.xlsx, .xls, Google Sheets) & CSV importer.
  */
 object BackupManager {
 
     private const val FORMAT_VERSION = 1
     private const val EXPORT_PBKDF2_ITERATIONS = 310_000
 
-    fun exportToUri(
-        context: Context,
-        uri: Uri,
+    fun buildEncryptedVaultBytes(
         entries: List<VaultEntry>,
         masterPassword: CharArray
-    ): Result<Int> = runCatching {
+    ): ByteArray {
         val entriesJson = JSONArray()
         for (e in entries) {
             entriesJson.put(
@@ -81,17 +84,58 @@ object BackupManager {
             put("ciphertext", CryptoEngine.toBase64(encrypted.ciphertext))
         }
 
-        val outBytes = container.toString(2).toByteArray(Charsets.UTF_8)
+        return container.toString(2).toByteArray(Charsets.UTF_8)
+    }
 
-        val rawStream = runCatching {
-            context.contentResolver.openOutputStream(uri, "w")
+    /**
+     * Writes encrypted .ironkey container into private cacheDir/exports/ for Google Drive Share Sheet.
+     */
+    fun exportToCacheFile(
+        context: Context,
+        entries: List<VaultEntry>,
+        masterPassword: CharArray
+    ): Result<File> = runCatching {
+        val outBytes = buildEncryptedVaultBytes(entries, masterPassword)
+        val exportDir = File(context.cacheDir, "exports").apply { mkdirs() }
+        val outFile = File(exportDir, "ironkey_vault.ironkey")
+        FileOutputStream(outFile).use { fos ->
+            fos.write(outBytes)
+            fos.flush()
+        }
+        outFile
+    }
+
+    /**
+     * Writes encrypted .ironkey container to a local SAF URI using ParcelFileDescriptor.
+     */
+    fun exportToUri(
+        context: Context,
+        uri: Uri,
+        entries: List<VaultEntry>,
+        masterPassword: CharArray
+    ): Result<Int> = runCatching {
+        val outBytes = buildEncryptedVaultBytes(entries, masterPassword)
+
+        val pfd = runCatching {
+            context.contentResolver.openFileDescriptor(uri, "w")
         }.getOrNull() ?: runCatching {
-            context.contentResolver.openOutputStream(uri, "wt")
-        }.getOrNull() ?: error("Impossibile aprire lo stream di destinazione su Drive/Memoria")
+            context.contentResolver.openFileDescriptor(uri, "rw")
+        }.getOrNull()
 
-        BufferedOutputStream(rawStream).use { out ->
-            out.write(outBytes)
-            out.flush()
+        if (pfd != null) {
+            pfd.use { descriptor ->
+                FileOutputStream(descriptor.fileDescriptor).use { fos ->
+                    fos.write(outBytes)
+                    fos.flush()
+                }
+            }
+        } else {
+            val stream = context.contentResolver.openOutputStream(uri)
+                ?: error("Il provider selezionato non consente la scrittura diretta. Usa 'Salva su Google Drive'.")
+            stream.use { out ->
+                out.write(outBytes)
+                out.flush()
+            }
         }
 
         entries.size
@@ -102,10 +146,7 @@ object BackupManager {
         uri: Uri,
         backupPassword: CharArray
     ): Result<List<VaultEntry>> = runCatching {
-        val raw = context.contentResolver.openInputStream(uri)?.use {
-            it.readBytes().toString(Charsets.UTF_8)
-        } ?: error("Impossibile leggere il file selezionato")
-
+        val raw = readAllBytesFromUri(context, uri).toString(Charsets.UTF_8)
         val container = JSONObject(raw)
         require(container.optString("format") == "ironkey-vault") {
             "Formato file non valido (atteso file .ironkey)"
@@ -159,38 +200,81 @@ object BackupManager {
         list
     }
 
+    private fun readAllBytesFromUri(context: Context, uri: Uri): ByteArray {
+        val resolver = context.contentResolver
+        val mime = resolver.getType(uri) ?: ""
+
+        // If the user selected a native Google Sheet in Google Drive, export it as .xlsx
+        if (mime == "application/vnd.google-apps.spreadsheet") {
+            val afd = resolver.openTypedAssetFileDescriptor(
+                uri,
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                null
+            ) ?: error("Impossibile esportare il Foglio Google")
+            afd.use { descriptor ->
+                descriptor.createInputStream().use { input ->
+                    return input.readBytes()
+                }
+            }
+        }
+
+        resolver.openInputStream(uri)?.use { input ->
+            return input.readBytes()
+        }
+
+        resolver.openFileDescriptor(uri, "r")?.use { pfd ->
+            java.io.FileInputStream(pfd.fileDescriptor).use { fis ->
+                return fis.readBytes()
+            }
+        }
+
+        error("Impossibile aprire il file selezionato")
+    }
+
     /**
-     * Imports passwords directly from Excel (.xlsx) or CSV (.csv) files.
-     * Supports Italian and English headers, semicolon (;) or comma (,) CSV separators,
-     * UTF-8 BOM, and even headerless spreadsheets (Service | Username | Password | Notes).
+     * Universal spreadsheet importer:
+     * - .xlsx (Excel 2007+ & exported Google Sheets)
+     * - .xls (Legacy Excel 97-2003 BIFF8 binary)
+     * - .csv / .tsv / .txt (UTF-8 and Windows-1252/ISO-8859-1)
      */
     fun importSpreadsheetFromUri(context: Context, uri: Uri): Result<List<VaultEntry>> = runCatching {
-        val bytes = context.contentResolver.openInputStream(uri)?.use {
-            it.readBytes()
-        } ?: error("Impossibile leggere il file selezionato")
+        val bytes = readAllBytesFromUri(context, uri)
+        require(bytes.isNotEmpty()) { "Il file selezionato è vuoto (0 byte)." }
 
-        require(bytes.isNotEmpty()) { "Il file selezionato è vuoto" }
+        val isZipXlsx = bytes.size >= 4 &&
+            bytes[0] == 0x50.toByte() &&
+            bytes[1] == 0x4B.toByte()
 
-        // Detect legacy binary .xls (OLE2 compound file: D0 CF 11 E0)
-        if (bytes.size >= 4 &&
+        val isLegacyOleXls = bytes.size >= 8 &&
             bytes[0] == 0xD0.toByte() &&
             bytes[1] == 0xCF.toByte() &&
             bytes[2] == 0x11.toByte() &&
             bytes[3] == 0xE0.toByte()
-        ) {
-            error("Formato Excel 97-2003 (.xls) non supportato: aprilo in Excel e salvalo come .xlsx o .csv")
-        }
 
-        // Detect .xlsx (ZIP archive starts with PK 0x50 0x4B)
-        val isXlsx = bytes.size >= 4 && bytes[0] == 0x50.toByte() && bytes[1] == 0x4B.toByte()
-
-        val rows: List<List<String>> = if (isXlsx) {
-            parseXlsxRows(bytes)
-        } else {
-            parseCsvRows(bytes.toString(Charsets.UTF_8))
+        val rows: List<List<String>> = when {
+            isZipXlsx -> parseAllXlsxSheets(bytes)
+            isLegacyOleXls -> parseLegacyXlsRows(bytes)
+            else -> parseCsvRows(decodeTextSmart(bytes))
         }
 
         mapRowsToVaultEntries(rows)
+    }
+
+    private fun decodeTextSmart(bytes: ByteArray): String {
+        val start = if (bytes.size >= 3 &&
+            bytes[0] == 0xEF.toByte() &&
+            bytes[1] == 0xBB.toByte() &&
+            bytes[2] == 0xBF.toByte()
+        ) 3 else 0
+
+        return try {
+            val decoder = Charsets.UTF_8.newDecoder()
+                .onMalformedInput(CodingErrorAction.REPORT)
+                .onUnmappableCharacter(CodingErrorAction.REPORT)
+            decoder.decode(ByteBuffer.wrap(bytes, start, bytes.size - start)).toString()
+        } catch (_: CharacterCodingException) {
+            String(bytes, start, bytes.size - start, Charsets.ISO_8859_1)
+        }
     }
 
     private fun mapRowsToVaultEntries(rawRows: List<List<String>>): List<VaultEntry> {
@@ -203,19 +287,19 @@ object BackupManager {
 
         val titleKeys = setOf(
             "name", "title", "titolo", "servizio", "service", "account",
-            "piattaforma", "portale", "descrizione", "voce", "app", "sito/servizio"
+            "piattaforma", "portale", "descrizione", "voce", "app", "sito/servizio", "nome"
         )
         val urlKeys = setOf(
             "url", "login_uri", "website", "sito", "sito web", "link",
-            "indirizzo", "web", "dominio", "pagina"
+            "indirizzo", "web", "dominio", "pagina", "indirizzo web"
         )
         val userKeys = setOf(
             "username", "login_username", "email", "e-mail", "mail", "utente",
-            "nome utente", "user", "login", "id", "codice utente", "account utente"
+            "nome utente", "user", "login", "id", "codice utente", "account utente", "utenza"
         )
         val passKeys = setOf(
             "password", "login_password", "pass", "pwd", "psw", "chiave",
-            "parola d'ordine", "segreto", "codice", "pin"
+            "parola d'ordine", "segreto", "codice", "pin", "passw"
         )
         val noteKeys = setOf(
             "note", "notes", "annotazioni", "commenti", "dettagli", "altro", "info", "extra"
@@ -320,31 +404,38 @@ object BackupManager {
         return entries
     }
 
-    private fun parseXlsxRows(zipBytes: ByteArray): List<List<String>> {
+    private fun parseAllXlsxSheets(zipBytes: ByteArray): List<List<String>> {
         var sharedStringsXml: ByteArray? = null
-        var firstSheetXml: ByteArray? = null
-        var firstSheetName: String? = null
+        val sheets = sortedMapOf<String, ByteArray>()
 
         ZipInputStream(ByteArrayInputStream(zipBytes)).use { zis ->
             var entry = zis.nextEntry
             while (entry != null) {
-                val name = entry.name
-                if (name == "xl/sharedStrings.xml") {
+                val name = entry.name.trimStart('/')
+                val lower = name.lowercase()
+                if (lower == "xl/sharedstrings.xml") {
                     sharedStringsXml = zis.readBytes()
-                } else if (name.startsWith("xl/worksheets/sheet") && name.endsWith(".xml")) {
-                    if (firstSheetName == null || name < firstSheetName!!) {
-                        firstSheetName = name
-                        firstSheetXml = zis.readBytes()
-                    }
+                } else if (lower.startsWith("xl/worksheets/sheet") && lower.endsWith(".xml")) {
+                    sheets[lower] = zis.readBytes()
                 }
                 zis.closeEntry()
                 entry = zis.nextEntry
             }
         }
 
-        val sheetBytes = firstSheetXml ?: error("Foglio di lavoro non trovato nel file .xlsx")
+        if (sheets.isEmpty()) {
+            error("Nessun foglio di lavoro trovato nel file .xlsx")
+        }
+
         val sharedStrings = sharedStringsXml?.let { parseSharedStrings(it) } ?: emptyList()
-        return parseWorksheetXml(sheetBytes, sharedStrings)
+        val allRows = mutableListOf<List<String>>()
+        for ((_, sheetBytes) in sheets) {
+            val sheetRows = parseWorksheetXml(sheetBytes, sharedStrings)
+            if (sheetRows.isNotEmpty()) {
+                allRows.addAll(sheetRows)
+            }
+        }
+        return allRows
     }
 
     private fun parseSharedStrings(xmlBytes: ByteArray): List<String> {
@@ -353,6 +444,7 @@ object BackupManager {
         parser.setInput(ByteArrayInputStream(xmlBytes), "UTF-8")
 
         var inSi = false
+        var inPhonetic = false
         var inT = false
         val sb = StringBuilder()
 
@@ -365,15 +457,17 @@ object BackupManager {
                             inSi = true
                             sb.clear()
                         }
-                        "t" -> if (inSi) inT = true
+                        "rPh" -> inPhonetic = true
+                        "t" -> if (inSi && !inPhonetic) inT = true
                     }
                 }
                 XmlPullParser.TEXT -> {
-                    if (inSi && inT) sb.append(parser.text ?: "")
+                    if (inSi && !inPhonetic && inT) sb.append(parser.text ?: "")
                 }
                 XmlPullParser.END_TAG -> {
                     when (parser.name) {
                         "t" -> inT = false
+                        "rPh" -> inPhonetic = false
                         "si" -> {
                             list.add(sb.toString())
                             inSi = false
@@ -437,6 +531,7 @@ object BackupManager {
                                     if (idx in sharedStrings.indices) sharedStrings[idx] else ""
                                 }
                                 "inlineStr", "str" -> rawVal
+                                "b" -> if (rawVal.trim() == "1") "TRUE" else "FALSE"
                                 else -> {
                                     if (rawVal.endsWith(".0") && rawVal.length > 2) {
                                         rawVal.dropLast(2)
@@ -445,13 +540,15 @@ object BackupManager {
                                     }
                                 }
                             }
-                            while (currentRow.size < cellColIndex) {
-                                currentRow.add("")
-                            }
-                            if (cellColIndex == currentRow.size) {
-                                currentRow.add(resolved)
-                            } else {
-                                currentRow[cellColIndex] = resolved
+                            if (cellColIndex in 0..200) {
+                                while (currentRow.size < cellColIndex) {
+                                    currentRow.add("")
+                                }
+                                if (cellColIndex == currentRow.size) {
+                                    currentRow.add(resolved)
+                                } else {
+                                    currentRow[cellColIndex] = resolved
+                                }
                             }
                             inCell = false
                         }
@@ -481,11 +578,173 @@ object BackupManager {
         return (col - 1).coerceAtLeast(0)
     }
 
+    /**
+     * Pure-Kotlin reader for legacy Excel 97-2003 (.xls OLE2 / BIFF8) files.
+     */
+    private fun parseLegacyXlsRows(oleBytes: ByteArray): List<List<String>> {
+        val buf = ByteBuffer.wrap(oleBytes).order(ByteOrder.LITTLE_ENDIAN)
+        if (oleBytes.size < 512) error("File .xls corrotto o troncato")
+
+        val sectorShift = buf.getShort(30).toInt() and 0xFFFF
+        val sectorSize = 1 shl sectorShift
+        val firstDirSector = buf.getInt(48)
+
+        val difat = mutableListOf<Int>()
+        for (i in 0 until 109) {
+            val sec = buf.getInt(76 + i * 4)
+            if (sec >= 0) difat.add(sec)
+        }
+
+        fun sectorOffset(secId: Int): Int = (secId + 1) * sectorSize
+
+        val fat = mutableListOf<Int>()
+        for (fatSec in difat) {
+            val off = sectorOffset(fatSec)
+            if (off < 0 || off + sectorSize > oleBytes.size) continue
+            for (j in 0 until sectorSize / 4) {
+                fat.add(buf.getInt(off + j * 4))
+            }
+        }
+
+        fun readChain(startSec: Int): ByteArray {
+            val out = java.io.ByteArrayOutputStream()
+            var sec = startSec
+            val visited = HashSet<Int>()
+            while (sec >= 0 && sec < fat.size && visited.add(sec)) {
+                val off = sectorOffset(sec)
+                if (off < 0 || off + sectorSize > oleBytes.size) break
+                out.write(oleBytes, off, sectorSize)
+                sec = fat[sec]
+            }
+            return out.toByteArray()
+        }
+
+        val dirBytes = readChain(firstDirSector)
+        var workbookStartSec = -1
+        var workbookSize = 0
+        var off = 0
+        while (off + 128 <= dirBytes.size) {
+            val dirBuf = ByteBuffer.wrap(dirBytes, off, 128).order(ByteOrder.LITTLE_ENDIAN)
+            val nameLen = (dirBuf.getShort(64).toInt() and 0xFFFF)
+            if (nameLen >= 2 && nameLen <= 64) {
+                val nameChars = CharArray((nameLen / 2) - 1)
+                for (c in nameChars.indices) {
+                    nameChars[c] = dirBuf.getShort(c * 2).toInt().toChar()
+                }
+                val entryName = String(nameChars)
+                if (entryName.equals("Workbook", ignoreCase = true) ||
+                    entryName.equals("Book", ignoreCase = true)
+                ) {
+                    workbookStartSec = dirBuf.getInt(116)
+                    workbookSize = dirBuf.getInt(120)
+                    break
+                }
+            }
+            off += 128
+        }
+
+        if (workbookStartSec < 0) {
+            error("Impossibile leggere il flusso Workbook dal file .xls. Salvalo come .xlsx o .csv in Excel.")
+        }
+
+        val rawWb = readChain(workbookStartSec)
+        val wbLen = if (workbookSize in 1..rawWb.size) workbookSize else rawWb.size
+        val wb = ByteBuffer.wrap(rawWb, 0, wbLen).order(ByteOrder.LITTLE_ENDIAN)
+
+        val sharedStrings = mutableListOf<String>()
+        val cells = mutableMapOf<Int, MutableMap<Int, String>>()
+
+        var pos = 0
+        while (pos + 4 <= wbLen) {
+            val recType = wb.getShort(pos).toInt() and 0xFFFF
+            val recLen = wb.getShort(pos + 2).toInt() and 0xFFFF
+            val dataStart = pos + 4
+            if (dataStart + recLen > wbLen) break
+
+            when (recType) {
+                0x00FC -> { // SST (Shared String Table)
+                    if (recLen >= 8) {
+                        val uniqueCount = wb.getInt(dataStart + 4)
+                        var p = dataStart + 8
+                        val end = dataStart + recLen
+                        for (sIdx in 0 until uniqueCount.coerceAtMost(50_000)) {
+                            if (p + 3 > end) break
+                            val cch = wb.getShort(p).toInt() and 0xFFFF
+                            val flags = wb.get(p + 2).toInt() and 0xFF
+                            p += 3
+                            val isUnicode = (flags and 0x01) != 0
+                            val hasAsian = (flags and 0x04) != 0
+                            val hasRich = (flags and 0x08) != 0
+                            var rtRuns = 0
+                            var asianBytes = 0
+                            if (hasRich && p + 2 <= end) {
+                                rtRuns = wb.getShort(p).toInt() and 0xFFFF
+                                p += 2
+                            }
+                            if (hasAsian && p + 4 <= end) {
+                                asianBytes = wb.getInt(p)
+                                p += 4
+                            }
+                            val byteCount = if (isUnicode) cch * 2 else cch
+                            if (p + byteCount > end) break
+                            val str = if (isUnicode) {
+                                String(rawWb, p, byteCount, Charsets.UTF_16LE)
+                            } else {
+                                String(rawWb, p, byteCount, Charsets.ISO_8859_1)
+                            }
+                            sharedStrings.add(str)
+                            p += byteCount + (rtRuns * 4) + asianBytes
+                        }
+                    }
+                }
+                0x00FD -> { // LABELSST
+                    if (recLen >= 10) {
+                        val r = wb.getShort(dataStart).toInt() and 0xFFFF
+                        val c = wb.getShort(dataStart + 2).toInt() and 0xFFFF
+                        val sstIdx = wb.getInt(dataStart + 6)
+                        val text = if (sstIdx in sharedStrings.indices) sharedStrings[sstIdx] else ""
+                        cells.getOrPut(r) { mutableMapOf() }[c] = text
+                    }
+                }
+                0x0204 -> { // LABEL
+                    if (recLen >= 8) {
+                        val r = wb.getShort(dataStart).toInt() and 0xFFFF
+                        val c = wb.getShort(dataStart + 2).toInt() and 0xFFFF
+                        val len = wb.getShort(dataStart + 6).toInt() and 0xFFFF
+                        if (dataStart + 8 + len <= dataStart + recLen) {
+                            val text = String(rawWb, dataStart + 8, len, Charsets.ISO_8859_1)
+                            cells.getOrPut(r) { mutableMapOf() }[c] = text
+                        }
+                    }
+                }
+                0x0203 -> { // NUMBER
+                    if (recLen >= 14) {
+                        val r = wb.getShort(dataStart).toInt() and 0xFFFF
+                        val c = wb.getShort(dataStart + 2).toInt() and 0xFFFF
+                        val num = wb.getDouble(dataStart + 6)
+                        val str = if (num % 1.0 == 0.0) num.toLong().toString() else num.toString()
+                        cells.getOrPut(r) { mutableMapOf() }[c] = str
+                    }
+                }
+            }
+            pos = dataStart + recLen
+        }
+
+        if (cells.isEmpty()) {
+            error("Nessuna cella leggibile nel file .xls. Aprilo in Excel e salvalo come .xlsx o .csv.")
+        }
+
+        return cells.keys.sorted().map { rIdx ->
+            val rowMap = cells[rIdx] ?: emptyMap()
+            val maxCol = rowMap.keys.maxOrNull() ?: 0
+            (0..maxCol).map { cIdx -> rowMap[cIdx] ?: "" }
+        }
+    }
+
     private fun parseCsvRows(text: String): List<List<String>> {
         val cleanText = text.removePrefix("\uFEFF")
         val firstLine = cleanText.lineSequence().firstOrNull { it.isNotBlank() } ?: return emptyList()
 
-        // Auto-detect delimiter (Italian Excel uses ';', international CSV uses ',')
         val semicolons = firstLine.count { it == ';' }
         val commas = firstLine.count { it == ',' }
         val tabs = firstLine.count { it == '\t' }
