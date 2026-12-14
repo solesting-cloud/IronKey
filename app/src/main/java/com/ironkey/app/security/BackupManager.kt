@@ -492,7 +492,7 @@ function copyById(id) {
     ): Result<List<VaultEntry>> = runCatching {
         val rawText = readAllBytesFromUri(context, uri).toString(Charsets.UTF_8).trim()
         val jsonText = if (rawText.startsWith("<")) {
-            val marker = "<script id="ironkey-data" type="application/json">"
+            val marker = "<script id=\"ironkey-data\" type=\"application/json\">"
             val start = rawText.indexOf(marker)
             require(start >= 0) { "File HTML non valido: dati IronKey non trovati" }
             val jsonStart = start + marker.length
