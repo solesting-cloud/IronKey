@@ -50,7 +50,7 @@ fun SettingsScreen(
     val config by session.preferences.configFlow.collectAsState(initial = null)
     val scope = rememberCoroutineScope()
 
-    var passwordDialogMode by remember { mutableStateOf<String?>(null) } // "DRIVE", "LOCAL", "IMPORT"
+    var passwordDialogMode by remember { mutableStateOf<String?>(null) }
     var dialogPassword by remember { mutableStateOf("") }
     var showDialogPassword by remember { mutableStateOf(true) }
     var cachedDefaultMasterPw by remember { mutableStateOf("") }
@@ -70,7 +70,7 @@ fun SettingsScreen(
             }
             cachedDefaultMasterPw = defaultPw
             dialogPassword = defaultPw
-            showDialogPassword = true // Visible by default so user sees the password used for PC opening
+            showDialogPassword = true
             passwordDialogMode = mode
         }
     }
@@ -131,16 +131,16 @@ fun SettingsScreen(
     ) {
         Text("IMPOSTAZIONI", style = MaterialTheme.typography.headlineSmall)
 
-        // 1. GOOGLE DRIVE & PC FILE SYNC (ZERO INTERNET)
+        // 1. GOOGLE DRIVE & PC SELF-OPENING VAULT FILE
         IronCard(modifier = Modifier.fillMaxWidth(), borderColor = IronColors.CyanAccent) {
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Rounded.CloudSync, contentDescription = null, tint = IronColors.CyanAccent)
                     Spacer(Modifier.width(8.dp))
-                    Text("Google Drive & File PC (.ironkey)", style = MaterialTheme.typography.titleMedium)
+                    Text("Google Drive & File PC Auto-Apribile", style = MaterialTheme.typography.titleMedium)
                 }
                 Text(
-                    "Crea il file cifrato AES-256-GCM e invialo a Google Drive tramite 'Salva su Drive'. Sul PC aprilo offline con IronKey-PC-Viewer.html usando la stessa password.",
+                    "Genera un unico file cifrato (ironkey_vault.html) da salvare su Google Drive: sul PC ti basta fare doppio clic sul file per aprirlo direttamente nel browser (100% offline, senza altri programmi).",
                     style = MaterialTheme.typography.bodySmall
                 )
 
@@ -161,7 +161,7 @@ fun SettingsScreen(
                 ) {
                     Icon(Icons.Rounded.CloudUpload, contentDescription = null)
                     Spacer(Modifier.width(8.dp))
-                    Text("Salva su Google Drive (.ironkey)", fontWeight = FontWeight.Bold)
+                    Text("Salva su Google Drive (ironkey_vault.html)", fontWeight = FontWeight.Bold)
                 }
 
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -177,13 +177,13 @@ fun SettingsScreen(
                         modifier = Modifier.weight(1f),
                         shape = RoundedCornerShape(10.dp)
                     ) {
-                        Text("Importa .ironkey")
+                        Text("Importa Backup")
                     }
                 }
             }
         }
 
-        // 2. IMPORTAZIONE DA EXCEL (.xlsx / .xls / .ods / .csv / Google Sheets)
+        // 2. IMPORTAZIONE DA EXCEL
         IronCard(modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -192,7 +192,7 @@ fun SettingsScreen(
                     Text("Importa da Excel (.xlsx / .xls / .csv)", style = MaterialTheme.typography.titleMedium)
                 }
                 Text(
-                    "Importa in blocco le password annotate su Excel, LibreOffice o Fogli Google. Colonne consigliate: Titolo | Username | Password | Sito | Categoria | Note.",
+                    "Importa in blocco le password annotate su Excel. Colonne consigliate: Titolo | Username | Password | Sito | Categoria | Note.",
                     style = MaterialTheme.typography.bodySmall
                 )
                 OutlinedButton(
@@ -314,24 +314,24 @@ fun SettingsScreen(
             },
             title = {
                 Text(
-                    if (isImport) "Password del Backup .ironkey"
-                    else "Password di apertura file .ironkey"
+                    if (isImport) "Password del Backup IronKey"
+                    else "Password di apertura su PC"
                 )
             },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
                         if (isImport) {
-                            "Inserisci la password usata per cifrare il file .ironkey (di default è la Master Password di IronKey)."
+                            "Inserisci la password usata per cifrare il file (di default è la Master Password di IronKey)."
                         } else {
-                            "Questa è la password che userai sul PC (con IronKey-PC-Viewer.html) per riaprire il file. Di default è precompilata con la Master Password di IronKey, ma puoi modificarla."
+                            "Quando aprirai ironkey_vault.html sul PC ti verrà chiesta questa password. Di default è precompilata con la Master Password di IronKey."
                         },
                         style = MaterialTheme.typography.bodySmall
                     )
                     OutlinedTextField(
                         value = dialogPassword,
                         onValueChange = { dialogPassword = it },
-                        label = { Text("Password file .ironkey") },
+                        label = { Text("Password file") },
                         singleLine = true,
                         textStyle = LocalTextStyle.current.copy(fontFamily = FontFamily.Monospace),
                         visualTransformation = if (showDialogPassword) VisualTransformation.None else PasswordVisualTransformation(),

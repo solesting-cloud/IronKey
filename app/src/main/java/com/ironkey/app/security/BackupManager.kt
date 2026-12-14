@@ -18,17 +18,21 @@ import java.nio.charset.CodingErrorAction
 import java.util.zip.ZipInputStream
 
 /**
- * Portable .ironkey encrypted container format (v1) + universal Excel (.xlsx, .xls, .ods, Google Sheets, HTML-xls) & CSV importer.
+ * Generates self-opening encrypted HTML vault files (ironkey_vault.html) that open directly
+ * in any PC browser (100% offline via Web Crypto API) without needing any external viewer file,
+ * while also supporting round-trip restore into Android and universal Excel/CSV imports.
  */
 object BackupManager {
 
     private const val FORMAT_VERSION = 1
     private const val EXPORT_PBKDF2_ITERATIONS = 310_000
+    private const val MAX_IMPORT_ROWS = 5_000
+    private const val MAX_IMPORT_COLS = 32
 
-    fun buildEncryptedVaultBytes(
+    fun buildEncryptedContainerJson(
         entries: List<VaultEntry>,
         masterPassword: CharArray
-    ): ByteArray {
+    ): JSONObject {
         val entriesJson = JSONArray()
         for (e in entries) {
             entriesJson.put(
@@ -73,7 +77,7 @@ object BackupManager {
             CryptoEngine.wipe(plaintext)
         }
 
-        val container = JSONObject().apply {
+        return JSONObject().apply {
             put("format", "ironkey-vault")
             put("version", FORMAT_VERSION)
             put("kdf", "PBKDF2-SHA256")
@@ -83,18 +87,361 @@ object BackupManager {
             put("iv", CryptoEngine.toBase64(encrypted.iv))
             put("ciphertext", CryptoEngine.toBase64(encrypted.ciphertext))
         }
-
-        return container.toString(2).toByteArray(Charsets.UTF_8)
     }
+
+    /**
+     * Builds a single self-contained HTML file with the AES-256-GCM encrypted vault embedded inside.
+     * Double-clicking this file on any PC opens the unlock screen directly in Chrome/Edge (100% offline).
+     */
+    fun buildSelfContainedHtmlBytes(
+        entries: List<VaultEntry>,
+        masterPassword: CharArray
+    ): ByteArray {
+        val containerJson = buildEncryptedContainerJson(entries, masterPassword)
+        val safeJsonLiteral = containerJson.toString().replace("<", "\u003c")
+
+        val html = """<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>IronKey — Vault Protetto</title>
+<style>
+  :root {
+    --obsidian: #050608;
+    --carbon: #0D1117;
+    --slate: #161B22;
+    --border: #28303D;
+    --ivory: #F4F6FA;
+    --steel: #8B949E;
+    --cyan: #38BDF8;
+    --cyan-dim: #0C2D42;
+    --emerald: #10B981;
+    --crimson: #EF4444;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: var(--obsidian);
+    color: var(--ivory);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    min-height: 100vh;
+    padding: 28px 18px;
+  }
+  .container { max-width: 920px; margin: 0 auto; }
+  header {
+    display: flex; justify-content: space-between; align-items: center;
+    padding-bottom: 20px; border-bottom: 1px solid var(--border); margin-bottom: 24px;
+  }
+  .brand { display: flex; align-items: center; gap: 14px; }
+  .badge {
+    width: 44px; height: 44px; border-radius: 12px; background: var(--cyan-dim);
+    border: 1.5px solid var(--cyan); display: grid; place-items: center;
+    font-weight: 800; color: var(--cyan); font-size: 18px;
+  }
+  h1 { font-size: 22px; letter-spacing: 1px; }
+  .sub { font-size: 12px; color: var(--steel); }
+  .card {
+    background: var(--carbon); border: 1px solid var(--border);
+    border-radius: 16px; padding: 22px; margin-bottom: 16px;
+  }
+  input[type="password"], input[type="text"] {
+    width: 100%; background: var(--slate); border: 1px solid var(--border);
+    color: var(--ivory); border-radius: 10px; padding: 12px 14px; font-size: 15px;
+    outline: none;
+  }
+  input:focus { border-color: var(--cyan); }
+  button {
+    background: var(--cyan); color: var(--obsidian); border: none; border-radius: 10px;
+    padding: 12px 18px; font-weight: 700; cursor: pointer; font-size: 14px;
+    white-space: nowrap;
+  }
+  button.secondary {
+    background: var(--slate); color: var(--ivory); border: 1px solid var(--border);
+  }
+  button.danger { background: transparent; color: var(--crimson); border: 1px solid var(--crimson); }
+  .row { display: flex; gap: 10px; align-items: center; margin-top: 14px; }
+  .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+  .entry {
+    background: var(--carbon); border: 1px solid var(--border);
+    border-radius: 14px; padding: 16px; margin-bottom: 12px;
+  }
+  .entry-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; gap: 8px; }
+  .tag {
+    font-size: 11px; padding: 3px 8px; border-radius: 6px;
+    background: var(--cyan-dim); color: var(--cyan); font-weight: 600;
+  }
+  .field {
+    display: flex; justify-content: space-between; align-items: center;
+    padding: 8px 0; border-top: 1px solid #1C212B; gap: 12px;
+  }
+  .field-label { font-size: 12px; color: var(--steel); }
+  .field-val { font-size: 14px; word-break: break-all; }
+  .totp-box {
+    background: var(--slate); border: 1px solid var(--cyan); border-radius: 10px;
+    padding: 8px 12px; display: inline-flex; align-items: center; gap: 12px; margin-bottom: 8px;
+  }
+  .totp-code { font-size: 20px; font-weight: 800; color: var(--cyan); letter-spacing: 2px; }
+  .error { color: var(--crimson); font-size: 13px; margin-top: 10px; }
+  .toast {
+    position: fixed; bottom: 20px; right: 20px; background: var(--emerald);
+    color: var(--obsidian); padding: 10px 16px; border-radius: 10px;
+    font-weight: 700; display: none;
+  }
+  .hidden { display: none; }
+</style>
+</head>
+<body>
+<div class="container">
+  <header>
+    <div class="brand">
+      <div class="badge">IK</div>
+      <div>
+        <h1>IRONKEY VAULT</h1>
+        <div class="sub" id="headerSub">100% Offline · Cifratura AES-256-GCM + PBKDF2-SHA256</div>
+      </div>
+    </div>
+    <button id="lockBtn" class="danger hidden" onclick="lockVault()">Blocca Vault</button>
+  </header>
+
+  <div id="unlockPanel" class="card">
+    <div style="font-size:16px;font-weight:600;margin-bottom:6px;">Sblocca il tuo Archivio IronKey</div>
+    <div class="sub">Inserisci la password impostata durante l'esportazione dall'app (di default la Master Password di IronKey).</div>
+    <div class="row">
+      <input type="password" id="masterPw" class="mono" placeholder="Password del vault..." autofocus />
+      <button type="button" class="secondary" id="togglePwBtn" onclick="toggleMainPw()">Mostra</button>
+      <button type="button" onclick="decryptVault()">SBLOCCA</button>
+    </div>
+    <div id="errorBox" class="error"></div>
+  </div>
+
+  <div id="vaultPanel" class="hidden">
+    <div class="card" style="padding:14px;">
+      <input type="text" id="searchInput" placeholder="Cerca per titolo, username, sito o categoria..." oninput="renderEntries()" />
+    </div>
+    <div id="entriesContainer"></div>
+  </div>
+</div>
+<div id="toast" class="toast">Copiato negli appunti</div>
+
+<script id="ironkey-data" type="application/json">$safeJsonLiteral</script>
+<script>
+const rawContainer = JSON.parse(document.getElementById('ironkey-data').textContent);
+let decryptedEntries = [];
+let totpTimer = null;
+
+document.getElementById('masterPw').addEventListener('keydown', e => {
+  if (e.key === 'Enter') decryptVault();
+});
+
+function toggleMainPw() {
+  const inp = document.getElementById('masterPw');
+  const btn = document.getElementById('togglePwBtn');
+  if (inp.type === 'password') {
+    inp.type = 'text';
+    btn.textContent = 'Nascondi';
+  } else {
+    inp.type = 'password';
+    btn.textContent = 'Mostra';
+  }
+}
+
+function b64ToBytes(b64) {
+  const bin = atob(b64);
+  const arr = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+  return arr;
+}
+
+async function decryptVault() {
+  const errBox = document.getElementById('errorBox');
+  errBox.textContent = '';
+  const pw = document.getElementById('masterPw').value;
+  if (!pw) { errBox.textContent = 'Inserisci la password.'; return; }
+
+  try {
+    const salt = b64ToBytes(rawContainer.salt);
+    const iv = b64ToBytes(rawContainer.iv);
+    const ciphertext = b64ToBytes(rawContainer.ciphertext);
+    const iterations = rawContainer.iterations || 310000;
+
+    const baseKey = await crypto.subtle.importKey(
+      'raw', new TextEncoder().encode(pw), 'PBKDF2', false, ['deriveKey']
+    );
+    const aesKey = await crypto.subtle.deriveKey(
+      { name: 'PBKDF2', salt, iterations, hash: 'SHA-256' },
+      baseKey,
+      { name: 'AES-GCM', length: 256 },
+      false,
+      ['decrypt']
+    );
+    const plainBuf = await crypto.subtle.decrypt({ name: 'AES-GCM', iv }, aesKey, ciphertext);
+    const payload = JSON.parse(new TextDecoder().decode(plainBuf));
+    decryptedEntries = payload.entries || [];
+
+    document.getElementById('masterPw').value = '';
+    document.getElementById('unlockPanel').classList.add('hidden');
+    document.getElementById('vaultPanel').classList.remove('hidden');
+    document.getElementById('lockBtn').classList.remove('hidden');
+    document.getElementById('headerSub').textContent = decryptedEntries.length + ' elementi sbloccati · 100% Offline';
+    renderEntries();
+    startTotpLoop();
+  } catch (e) {
+    errBox.textContent = 'Password errata: impossibile decifrare il vault.';
+  }
+}
+
+function lockVault() {
+  decryptedEntries = [];
+  if (totpTimer) clearInterval(totpTimer);
+  document.getElementById('entriesContainer').innerHTML = '';
+  document.getElementById('vaultPanel').classList.add('hidden');
+  document.getElementById('lockBtn').classList.add('hidden');
+  document.getElementById('unlockPanel').classList.remove('hidden');
+  document.getElementById('headerSub').textContent = '100% Offline · Cifratura AES-256-GCM + PBKDF2-SHA256';
+}
+
+function copyText(val) {
+  navigator.clipboard.writeText(val);
+  const t = document.getElementById('toast');
+  t.style.display = 'block';
+  setTimeout(() => { t.style.display = 'none'; }, 1800);
+}
+
+function esc(s) {
+  return String(s || '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+
+function decodeBase32(str) {
+  const clean = str.toUpperCase().replace(/[^A-Z2-7]/g, '');
+  let bits = '';
+  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+  for (const ch of clean) bits += alphabet.indexOf(ch).toString(2).padStart(5, '0');
+  const bytes = new Uint8Array(Math.floor(bits.length / 8));
+  for (let i = 0; i < bytes.length; i++) bytes[i] = parseInt(bits.slice(i * 8, i * 8 + 8), 2);
+  return bytes;
+}
+
+async function computeTotp(secret) {
+  const keyBytes = decodeBase32(secret);
+  if (!keyBytes.length) return '------';
+  const counter = Math.floor(Date.now() / 1000 / 30);
+  const buf = new ArrayBuffer(8);
+  const view = new DataView(buf);
+  view.setUint32(4, counter, false);
+  const key = await crypto.subtle.importKey('raw', keyBytes, { name: 'HMAC', hash: 'SHA-1' }, false, ['sign']);
+  const sig = new Uint8Array(await crypto.subtle.sign('HMAC', key, buf));
+  const offset = sig[sig.length - 1] & 0x0f;
+  const bin = ((sig[offset] & 0x7f) << 24) | (sig[offset+1] << 16) | (sig[offset+2] << 8) | sig[offset+3];
+  return String(bin % 1000000).padStart(6, '0');
+}
+
+async function refreshTotpWidgets() {
+  const rem = 30 - (Math.floor(Date.now() / 1000) % 30);
+  const nodes = document.querySelectorAll('[data-totp-secret]');
+  for (const el of nodes) {
+    const code = await computeTotp(el.getAttribute('data-totp-secret'));
+    el.querySelector('.totp-code').textContent = code.slice(0,3) + ' ' + code.slice(3);
+    el.querySelector('.totp-rem').textContent = rem + 's';
+    el.setAttribute('data-last-code', code);
+  }
+}
+
+function startTotpLoop() {
+  refreshTotpWidgets();
+  if (totpTimer) clearInterval(totpTimer);
+  totpTimer = setInterval(refreshTotpWidgets, 1000);
+}
+
+function renderEntries() {
+  const q = (document.getElementById('searchInput').value || '').toLowerCase().trim();
+  const list = decryptedEntries.filter(e =>
+    !q ||
+    (e.title || '').toLowerCase().includes(q) ||
+    (e.username || '').toLowerCase().includes(q) ||
+    (e.url || '').toLowerCase().includes(q) ||
+    (e.category || '').toLowerCase().includes(q)
+  );
+  const container = document.getElementById('entriesContainer');
+  if (!list.length) {
+    container.innerHTML = '<div class="card sub">Nessun elemento trovato.</div>';
+    return;
+  }
+  container.innerHTML = list.map((e, idx) => {
+    const fields = [];
+    if (e.username) fields.push(['Username', e.username, false]);
+    if (e.password) fields.push(['Password', e.password, true]);
+    if (e.url) fields.push(['Sito Web', e.url, false]);
+    if (e.cardHolder) fields.push(['Intestatario', e.cardHolder, false]);
+    if (e.cardNumber) fields.push(['Numero Carta', e.cardNumber, true]);
+    if (e.cardExpiry) fields.push(['Scadenza', e.cardExpiry, false]);
+    if (e.cardCvv) fields.push(['CVV', e.cardCvv, true]);
+    if (e.documentNumber) fields.push(['Documento', e.documentNumber, false]);
+    if (e.notes) fields.push(['Note', e.notes, false]);
+
+    const rowsHtml = fields.map(([lbl, val, secret], fIdx) => `
+      <div class="field">
+        <div>
+          <div class="field-label">${'$'}{esc(lbl)}</div>
+          <div class="field-val ${'$'}{secret ? 'mono' : ''}" id="f_${'$'}{idx}_${'$'}{fIdx}" data-raw="${'$'}{esc(val)}" data-hidden="${'$'}{secret}">
+            ${'$'}{secret ? '••••••••••••' : esc(val)}
+          </div>
+        </div>
+        <div style="display:flex;gap:6px;">
+          ${'$'}{secret ? `<button class="secondary" style="padding:6px 10px;" onclick="toggleField('f_${'$'}{idx}_${'$'}{fIdx}')">Mostra</button>` : ''}
+          <button class="secondary" style="padding:6px 10px;" onclick="copyById('f_${'$'}{idx}_${'$'}{fIdx}')">Copia</button>
+        </div>
+      </div>
+    `).join('');
+
+    const totpHtml = e.totpSecret ? `
+      <div class="totp-box" data-totp-secret="${'$'}{esc(e.totpSecret)}" onclick="copyText(this.getAttribute('data-last-code') || '')" style="cursor:pointer;">
+        <span class="sub">2FA</span>
+        <span class="totp-code mono">--- ---</span>
+        <span class="totp-rem sub mono">--s</span>
+      </div>` : '';
+
+    return `
+      <div class="entry">
+        <div class="entry-head">
+          <div style="font-size:17px;font-weight:700;">${'$'}{esc(e.title)}</div>
+          <div style="display:flex;gap:6px;">
+            ${'$'}{e.category ? `<span class="tag">${'$'}{esc(e.category)}</span>` : ''}
+            <span class="tag">${'$'}{esc(e.type || 'LOGIN')}</span>
+          </div>
+        </div>
+        ${'$'}{totpHtml}
+        ${'$'}{rowsHtml}
+      </div>
+    `;
+  }).join('');
+  refreshTotpWidgets();
+}
+
+function toggleField(id) {
+  const el = document.getElementById(id);
+  const hidden = el.getAttribute('data-hidden') === 'true';
+  el.setAttribute('data-hidden', String(!hidden));
+  el.textContent = hidden ? el.getAttribute('data-raw') : '••••••••••••';
+}
+
+function copyById(id) {
+  const el = document.getElementById(id);
+  copyText(el.getAttribute('data-raw') || '');
+}
+</script>
+</body>
+</html>"""
+
+        return html.toByteArray(Charsets.UTF_8)
 
     fun exportToCacheFile(
         context: Context,
         entries: List<VaultEntry>,
         masterPassword: CharArray
     ): Result<File> = runCatching {
-        val outBytes = buildEncryptedVaultBytes(entries, masterPassword)
+        val outBytes = buildSelfContainedHtmlBytes(entries, masterPassword)
         val exportDir = File(context.cacheDir, "exports").apply { mkdirs() }
-        val outFile = File(exportDir, "ironkey_vault.ironkey")
+        val outFile = File(exportDir, "ironkey_vault.html")
         FileOutputStream(outFile).use { fos ->
             fos.write(outBytes)
             fos.flush()
@@ -108,7 +455,7 @@ object BackupManager {
         entries: List<VaultEntry>,
         masterPassword: CharArray
     ): Result<Int> = runCatching {
-        val outBytes = buildEncryptedVaultBytes(entries, masterPassword)
+        val outBytes = buildSelfContainedHtmlBytes(entries, masterPassword)
 
         val pfd = runCatching {
             context.contentResolver.openFileDescriptor(uri, "w")
@@ -135,15 +482,30 @@ object BackupManager {
         entries.size
     }
 
+    /**
+     * Imports either a self-opening ironkey_vault.html OR a legacy .ironkey JSON file.
+     */
     fun importFromUri(
         context: Context,
         uri: Uri,
         backupPassword: CharArray
     ): Result<List<VaultEntry>> = runCatching {
-        val raw = readAllBytesFromUri(context, uri).toString(Charsets.UTF_8)
-        val container = JSONObject(raw)
+        val rawText = readAllBytesFromUri(context, uri).toString(Charsets.UTF_8).trim()
+        val jsonText = if (rawText.startsWith("<")) {
+            val marker = "<script id="ironkey-data" type="application/json">"
+            val start = rawText.indexOf(marker)
+            require(start >= 0) { "File HTML non valido: dati IronKey non trovati" }
+            val jsonStart = start + marker.length
+            val end = rawText.indexOf("</script>", jsonStart)
+            require(end > jsonStart) { "File HTML IronKey corrotto" }
+            rawText.substring(jsonStart, end).trim()
+        } else {
+            rawText
+        }
+
+        val container = JSONObject(jsonText)
         require(container.optString("format") == "ironkey-vault") {
-            "Formato file non valido (atteso file .ironkey)"
+            "Formato file non valido (atteso file ironkey_vault.html o .ironkey)"
         }
 
         val iterations = container.optInt("iterations", CryptoEngine.PBKDF2_ITERATIONS)
@@ -198,7 +560,6 @@ object BackupManager {
         val resolver = context.contentResolver
         val mime = runCatching { resolver.getType(uri) }.getOrNull() ?: ""
 
-        // 1. Native Google Sheet selected from Google Drive
         if (mime == "application/vnd.google-apps.spreadsheet") {
             val afd = runCatching {
                 resolver.openTypedAssetFileDescriptor(
@@ -214,13 +575,11 @@ object BackupManager {
             }
         }
 
-        // 2. Standard InputStream (safely caught so fallback runs if OEM provider throws)
         val streamBytes = runCatching {
             resolver.openInputStream(uri)?.use { it.readBytes() }
         }.getOrNull()
         if (streamBytes != null) return streamBytes
 
-        // 3. ParcelFileDescriptor fallback
         val pfdBytes = runCatching {
             resolver.openFileDescriptor(uri, "r")?.use { pfd ->
                 java.io.FileInputStream(pfd.fileDescriptor).use { it.readBytes() }
@@ -228,18 +587,9 @@ object BackupManager {
         }.getOrNull()
         if (pfdBytes != null) return pfdBytes
 
-        error("Impossibile leggere il file dal percorso selezionato (URI: ${uri.authority ?: "sconosciuto"})")
+        error("Impossibile leggere il file selezionato. Se si trova su Google Drive, scaricalo prima nella cartella Download del telefono.")
     }
 
-    /**
-     * Universal spreadsheet importer:
-     * - .xlsx (Excel 2007+ & Google Sheets)
-     * - .ods (LibreOffice / OpenOffice Calc)
-     * - .xls (Legacy Excel 97-2003 BIFF8 binary)
-     * - HTML tables saved as .xls (<table...<tr>...<td>)
-     * - XML Spreadsheet 2003 (<Row><Cell><Data>)
-     * - .csv / .tsv / .txt (UTF-8 and Windows-1252/ISO-8859-1)
-     */
     fun importSpreadsheetFromUri(context: Context, uri: Uri): Result<List<VaultEntry>> = runCatching {
         val bytes = readAllBytesFromUri(context, uri)
         require(bytes.isNotEmpty()) { "Il file selezionato è vuoto (0 byte)." }
@@ -295,7 +645,7 @@ object BackupManager {
             val nonBlankRows = rows.filter { r -> r.any { it.isNotBlank() } }
             val sample = nonBlankRows.firstOrNull()?.take(4)?.joinToString(" | ") ?: "nessuna riga"
             error(
-"Formato rilevato: $detectedFormat (${nonBlankRows.size} righe lette, prima riga: '$sample'), " +
+                "Formato rilevato: $detectedFormat (${nonBlankRows.size} righe lette, prima riga: '$sample'), " +
                     "ma nessuna credenziale valida estratta. Assicurati di avere almeno 2 colonne (es. Servizio e Password)."
             )
         }
@@ -333,7 +683,7 @@ object BackupManager {
     }
 
     private fun mapRowsToVaultEntries(rawRows: List<List<String>>): List<VaultEntry> {
-        val rows = rawRows.filter { row -> row.any { it.isNotBlank() } }
+        val rows = rawRows.filter { row -> row.any { it.isNotBlank() } }.take(MAX_IMPORT_ROWS)
         if (rows.isEmpty()) return emptyList()
 
         val titleKeys = setOf(
@@ -360,7 +710,6 @@ object BackupManager {
         )
         val totpKeys = setOf("login_totp", "totp", "2fa", "otp")
 
-        // Scan the first 6 non-empty rows to find the header row (skips decorative title banners)
         var headerRowIndex = -1
         var idxTitle = -1
         var idxUrl = -1
@@ -418,7 +767,6 @@ object BackupManager {
                 rawTotp = col(idxTotp)
                 title = rawTitle.ifBlank { url.ifBlank { username.ifBlank { "Voce #$i" } } }
             } else {
-                // Headerless table: skip single-cell title banners if row has only 1 column and >1 rows exist
                 if (cols.count { it.isNotBlank() } == 1 && rows.size > 1) {
                     continue
                 }
@@ -509,7 +857,9 @@ object BackupManager {
         val sharedStrings = sharedStringsXml?.let { parseSharedStrings(it) } ?: emptyList()
         val allRows = mutableListOf<List<String>>()
         for ((_, sheetBytes) in sheets) {
-            val sheetRows = parseWorksheetXml(sheetBytes, sharedStrings)
+            val remaining = MAX_IMPORT_ROWS - allRows.size
+            if (remaining <= 0) break
+            val sheetRows = parseWorksheetXml(sheetBytes, sharedStrings, remaining)
             if (sheetRows.isNotEmpty()) {
                 allRows.addAll(sheetRows)
             }
@@ -560,7 +910,11 @@ object BackupManager {
         return list
     }
 
-    private fun parseWorksheetXml(xmlBytes: ByteArray, sharedStrings: List<String>): List<List<String>> {
+    private fun parseWorksheetXml(
+        xmlBytes: ByteArray,
+        sharedStrings: List<String>,
+        maxNonEmptyRows: Int
+    ): List<List<String>> {
         val rows = mutableListOf<List<String>>()
         val parser = Xml.newPullParser()
         parser.setInput(ByteArrayInputStream(xmlBytes), "UTF-8")
@@ -575,7 +929,7 @@ object BackupManager {
         val valueSb = StringBuilder()
 
         var event = parser.eventType
-        while (event != XmlPullParser.END_DOCUMENT) {
+        while (event != XmlPullParser.END_DOCUMENT && rows.size < maxNonEmptyRows) {
             val tag = parser.name?.substringAfter(':') ?: ""
             when (event) {
                 XmlPullParser.START_TAG -> {
@@ -606,35 +960,39 @@ object BackupManager {
                         "t" -> inInlineText = false
                         "c" -> if (inRow && inCell) {
                             val rawVal = valueSb.toString()
-                            val resolved = when (cellType) {
-                                "s" -> {
-                                    val idx = rawVal.trim().toIntOrNull() ?: -1
-                                    if (idx in sharedStrings.indices) sharedStrings[idx] else ""
-                                }
-                                "inlineStr", "str" -> rawVal
-                                "b" -> if (rawVal.trim() == "1") "TRUE" else "FALSE"
-                                else -> {
-                                    if (rawVal.endsWith(".0") && rawVal.length > 2) {
-                                        rawVal.dropLast(2)
-                                    } else {
-                                        rawVal
+                            if (rawVal.isNotEmpty() && cellColIndex in 0 until MAX_IMPORT_COLS) {
+                                val resolved = when (cellType) {
+                                    "s" -> {
+                                        val idx = rawVal.trim().toIntOrNull() ?: -1
+                                        if (idx in sharedStrings.indices) sharedStrings[idx] else ""
+                                    }
+                                    "inlineStr", "str" -> rawVal
+                                    "b" -> if (rawVal.trim() == "1") "TRUE" else "FALSE"
+                                    else -> {
+                                        if (rawVal.endsWith(".0") && rawVal.length > 2) {
+                                            rawVal.dropLast(2)
+                                        } else {
+                                            rawVal
+                                        }
                                     }
                                 }
-                            }
-                            if (cellColIndex in 0..200) {
-                                while (currentRow.size < cellColIndex) {
-                                    currentRow.add("")
-                                }
-                                if (cellColIndex == currentRow.size) {
-                                    currentRow.add(resolved)
-                                } else {
-                                    currentRow[cellColIndex] = resolved
+                                if (resolved.isNotBlank()) {
+                                    while (currentRow.size < cellColIndex) {
+                                        currentRow.add("")
+                                    }
+                                    if (cellColIndex == currentRow.size) {
+                                        currentRow.add(resolved)
+                                    } else {
+                                        currentRow[cellColIndex] = resolved
+                                    }
                                 }
                             }
                             inCell = false
                         }
                         "row" -> if (inRow) {
-                            rows.add(currentRow)
+                            if (currentRow.any { it.isNotBlank() }) {
+                                rows.add(currentRow)
+                            }
                             inRow = false
                         }
                     }
@@ -685,7 +1043,7 @@ object BackupManager {
         val cellSb = StringBuilder()
 
         var event = parser.eventType
-        while (event != XmlPullParser.END_DOCUMENT) {
+        while (event != XmlPullParser.END_DOCUMENT && rows.size < MAX_IMPORT_ROWS) {
             val tag = parser.name?.substringAfter(':') ?: ""
             when (event) {
                 XmlPullParser.START_TAG -> {
@@ -700,7 +1058,7 @@ object BackupManager {
                             repeatCols = 1
                             for (a in 0 until parser.attributeCount) {
                                 if (parser.getAttributeName(a).endsWith("number-columns-repeated")) {
-                                    repeatCols = parser.getAttributeValue(a).toIntOrNull()?.coerceIn(1, 30) ?: 1
+                                    repeatCols = parser.getAttributeValue(a).toIntOrNull()?.coerceIn(1, 20) ?: 1
                                 }
                             }
                         }
@@ -718,15 +1076,17 @@ object BackupManager {
                         "p" -> inPara = false
                         "table-cell" -> if (inRow && inCell) {
                             val valStr = cellSb.toString()
-                            if (valStr.isNotEmpty() || currentRow.size < 20) {
+                            if (valStr.isNotEmpty() || currentRow.size < 16) {
                                 repeat(repeatCols) {
-                                    if (currentRow.size < 50) currentRow.add(valStr)
+                                    if (currentRow.size < MAX_IMPORT_COLS) currentRow.add(valStr)
                                 }
                             }
                             inCell = false
                         }
                         "table-row" -> if (inRow) {
-                            rows.add(currentRow)
+                            if (currentRow.any { it.isNotBlank() }) {
+                                rows.add(currentRow)
+                            }
                             inRow = false
                         }
                     }
@@ -744,8 +1104,10 @@ object BackupManager {
         val tagStrip = Regex("<[^>]+>")
 
         for (trMatch in trRegex.findAll(html)) {
+            if (rows.size >= MAX_IMPORT_ROWS) break
             val cells = mutableListOf<String>()
             for (tdMatch in tdRegex.findAll(trMatch.groupValues[1])) {
+                if (cells.size >= MAX_IMPORT_COLS) break
                 val cleaned = tdMatch.groupValues[1]
                     .replace(tagStrip, " ")
                     .replace("&nbsp;", " ")
@@ -758,7 +1120,7 @@ object BackupManager {
                     .trim()
                 cells.add(cleaned)
             }
-            if (cells.isNotEmpty()) rows.add(cells)
+            if (cells.any { it.isNotBlank() }) rows.add(cells)
         }
         return rows
     }
@@ -774,7 +1136,7 @@ object BackupManager {
         val sb = StringBuilder()
 
         var event = parser.eventType
-        while (event != XmlPullParser.END_DOCUMENT) {
+        while (event != XmlPullParser.END_DOCUMENT && rows.size < MAX_IMPORT_ROWS) {
             val tag = parser.name?.substringAfter(':') ?: ""
             when (event) {
                 XmlPullParser.START_TAG -> {
@@ -793,11 +1155,11 @@ object BackupManager {
                 XmlPullParser.END_TAG -> {
                     when (tag) {
                         "Data" -> if (inData) {
-                            currentRow.add(sb.toString())
+                            if (currentRow.size < MAX_IMPORT_COLS) currentRow.add(sb.toString())
                             inData = false
                         }
                         "Row" -> if (inRow) {
-                            rows.add(currentRow)
+                            if (currentRow.any { it.isNotBlank() }) rows.add(currentRow)
                             inRow = false
                         }
                     }
@@ -808,9 +1170,6 @@ object BackupManager {
         return rows
     }
 
-    /**
-     * Pure-Kotlin reader for legacy Excel 97-2003 (.xls OLE2 / BIFF8) files.
-     */
     private fun parseLegacyXlsRows(oleBytes: ByteArray): List<List<String>> {
         val buf = ByteBuffer.wrap(oleBytes).order(ByteOrder.LITTLE_ENDIAN)
         if (oleBytes.size < 512) error("File .xls corrotto o troncato")
@@ -892,7 +1251,7 @@ object BackupManager {
             if (dataStart + recLen > wbLen) break
 
             when (recType) {
-                0x00FC -> { // SST
+                0x00FC -> {
                     if (recLen >= 8) {
                         val uniqueCount = wb.getInt(dataStart + 4)
                         var p = dataStart + 8
@@ -927,33 +1286,39 @@ object BackupManager {
                         }
                     }
                 }
-                0x00FD -> { // LABELSST
+                0x00FD -> {
                     if (recLen >= 10) {
                         val r = wb.getShort(dataStart).toInt() and 0xFFFF
                         val c = wb.getShort(dataStart + 2).toInt() and 0xFFFF
-                        val sstIdx = wb.getInt(dataStart + 6)
-                        val text = if (sstIdx in sharedStrings.indices) sharedStrings[sstIdx] else ""
-                        cells.getOrPut(r) { mutableMapOf() }[c] = text
+                        if (r in 0 until MAX_IMPORT_ROWS && c in 0 until MAX_IMPORT_COLS) {
+                            val sstIdx = wb.getInt(dataStart + 6)
+                            val text = if (sstIdx in sharedStrings.indices) sharedStrings[sstIdx] else ""
+                            if (text.isNotBlank()) cells.getOrPut(r) { mutableMapOf() }[c] = text
+                        }
                     }
                 }
-                0x0204 -> { // LABEL
+                0x0204 -> {
                     if (recLen >= 8) {
                         val r = wb.getShort(dataStart).toInt() and 0xFFFF
                         val c = wb.getShort(dataStart + 2).toInt() and 0xFFFF
                         val len = wb.getShort(dataStart + 6).toInt() and 0xFFFF
-                        if (dataStart + 8 + len <= dataStart + recLen) {
+                        if (r in 0 until MAX_IMPORT_ROWS && c in 0 until MAX_IMPORT_COLS &&
+                            dataStart + 8 + len <= dataStart + recLen
+                        ) {
                             val text = String(rawWb, dataStart + 8, len, Charsets.ISO_8859_1)
-                            cells.getOrPut(r) { mutableMapOf() }[c] = text
+                            if (text.isNotBlank()) cells.getOrPut(r) { mutableMapOf() }[c] = text
                         }
                     }
                 }
-                0x0203 -> { // NUMBER
+                0x0203 -> {
                     if (recLen >= 14) {
                         val r = wb.getShort(dataStart).toInt() and 0xFFFF
                         val c = wb.getShort(dataStart + 2).toInt() and 0xFFFF
-                        val num = wb.getDouble(dataStart + 6)
-                        val str = if (num % 1.0 == 0.0) num.toLong().toString() else num.toString()
-                        cells.getOrPut(r) { mutableMapOf() }[c] = str
+                        if (r in 0 until MAX_IMPORT_ROWS && c in 0 until MAX_IMPORT_COLS) {
+                            val num = wb.getDouble(dataStart + 6)
+                            val str = if (num % 1.0 == 0.0) num.toLong().toString() else num.toString()
+                            cells.getOrPut(r) { mutableMapOf() }[c] = str
+                        }
                     }
                 }
             }
@@ -966,7 +1331,7 @@ object BackupManager {
 
         return cells.keys.sorted().map { rIdx ->
             val rowMap = cells[rIdx] ?: emptyMap()
-            val maxCol = rowMap.keys.maxOrNull() ?: 0
+            val maxCol = (rowMap.keys.maxOrNull() ?: 0).coerceAtMost(MAX_IMPORT_COLS - 1)
             (0..maxCol).map { cIdx -> rowMap[cIdx] ?: "" }
         }
     }
@@ -992,7 +1357,7 @@ object BackupManager {
         var inQuotes = false
         var i = 0
 
-        while (i < cleanText.length) {
+        while (i < cleanText.length && rows.size < MAX_IMPORT_ROWS) {
             val c = cleanText[i]
             when {
                 c == '"' -> {
@@ -1004,26 +1369,27 @@ object BackupManager {
                     }
                 }
                 c == delimiter && !inQuotes -> {
-                    currentRow.add(sb.toString())
+                    if (currentRow.size < MAX_IMPORT_COLS) currentRow.add(sb.toString())
                     sb.clear()
                 }
                 (c == '\n' || c == '\r') && !inQuotes -> {
                     if (c == '\r' && i + 1 < cleanText.length && cleanText[i + 1] == '\n') {
                         i++
                     }
-                    currentRow.add(sb.toString())
+                    if (currentRow.size < MAX_IMPORT_COLS) currentRow.add(sb.toString())
                     sb.clear()
-                    rows.add(currentRow.toList())
+                    if (currentRow.any { it.isNotBlank() }) rows.add(currentRow.toList())
                     currentRow.clear()
                 }
                 else -> sb.append(c)
             }
             i++
         }
-        if (sb.isNotEmpty() || currentRow.isNotEmpty()) {
-            currentRow.add(sb.toString())
-            rows.add(currentRow.toList())
+        if ((sb.isNotEmpty() || currentRow.isNotEmpty()) && rows.size < MAX_IMPORT_ROWS) {
+            if (currentRow.size < MAX_IMPORT_COLS) currentRow.add(sb.toString())
+            if (currentRow.any { it.isNotBlank() }) rows.add(currentRow.toList())
         }
         return rows
     }
+}
 }

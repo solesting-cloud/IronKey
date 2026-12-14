@@ -28,15 +28,17 @@ import com.ironkey.app.ui.screens.*
 import com.ironkey.app.ui.theme.IronColors
 import com.ironkey.app.ui.theme.IronKeyTheme
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 
 class MainActivity : FragmentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        // Prevent screenshots, screen recording, and recents thumbnail leak
         window.setFlags(
             WindowManager.LayoutParams.FLAG_SECURE,
             WindowManager.LayoutParams.FLAG_SECURE
@@ -118,6 +120,7 @@ private fun IronKeyRoot(activity: FragmentActivity, app: IronKeyApp) {
             var scannedTotpSecret by remember { mutableStateOf<String?>(null) }
             var scannedTotpIssuer by remember { mutableStateOf<String?>(null) }
             var busyMessage by remember { mutableStateOf<String?>(null) }
+            var activeBusyJob by remember { mutableStateOf<Job?>(null) }
             var statusDialogTitle by remember { mutableStateOf<String?>(null) }
             var statusDialogBody by remember { mutableStateOf<String?>(null) }
 
@@ -126,14 +129,14 @@ private fun IronKeyRoot(activity: FragmentActivity, app: IronKeyApp) {
                 statusDialogBody = body
             }
 
-            // Local SAF Export (Telefono / USB)
+            // Local SAF Export (Telefono / USB) -> ironkey_vault.html
             val localExportLauncher = rememberLauncherForActivityResult(
-                ActivityResultContracts.CreateDocument("application/octet-stream")
+                ActivityResultContracts.CreateDocument("text/html")
             ) { uri: Uri? ->
                 val pw = session.consumeSafPassword()
                 if (uri != null && pw != null) {
                     busyMessage = "Cifratura e salvataggio file..."
-                    scope.launch {
+                    activeBusyJob = scope.launch {
                         try {
                             val res = withContext(Dispatchers.IO) {
                                 val activeDao = session.dao() ?: error("Vault bloccato")
@@ -145,7 +148,7 @@ private fun IronKeyRoot(activity: FragmentActivity, app: IronKeyApp) {
                                 session.preferences.updateLastSyncTimestamp()
                                 showDialog(
                                     "Esportazione Completata",
-                                    "Salvati $count elementi nel file cifrato ironkey_vault.ironkey."
+                                    "Salvati $count elementi nel file auto-apribile ironkey_vault.html."
                                 )
                             }.onFailure { err ->
                                 showDialog(
@@ -158,6 +161,7 @@ private fun IronKeyRoot(activity: FragmentActivity, app: IronKeyApp) {
                             showDialog("Errore Salvataggio", t.message ?: "Errore imprevisto")
                         } finally {
                             CryptoEngine.wipe(pw)
+                            activeBusyJob = null
                         }
                     }
                 } else {
@@ -165,17 +169,19 @@ private fun IronKeyRoot(activity: FragmentActivity, app: IronKeyApp) {
                 }
             }
 
-            // SAF Import .ironkey
+            // SAF Import (ironkey_vault.html or .ironkey)
             val importLauncher = rememberLauncherForActivityResult(
                 ActivityResultContracts.OpenDocument()
             ) { uri: Uri? ->
                 val pw = session.consumeSafPassword()
                 if (uri != null && pw != null) {
-                    busyMessage = "Decifratura backup .ironkey..."
-                    scope.launch {
+                    busyMessage = "Decifratura backup IronKey..."
+                    activeBusyJob = scope.launch {
                         try {
-                            val res = withContext(Dispatchers.IO) {
-                                BackupManager.importFromUri(activity, uri, pw)
+                            val res = withTimeout(25_000L) {
+                                withContext(Dispatchers.IO) {
+                                    BackupManager.importFromUri(activity, uri, pw)
+                                }
                             }
                             res.onSuccess { imported ->
                                 withContext(Dispatchers.IO) {
@@ -190,15 +196,19 @@ private fun IronKeyRoot(activity: FragmentActivity, app: IronKeyApp) {
                             }.onFailure { err ->
                                 busyMessage = null
                                 showDialog(
-                                    "Errore Importazione .ironkey",
+                                    "Errore Importazione Backup",
                                     err.message ?: "Password errata o file non valido."
                                 )
                             }
+                        } catch (_: TimeoutCancellationException) {
+                            busyMessage = null
+                            showDialog("Timeout Lettura File", "Il file non ha risposto entro 25 secondi. Se si trova su Google Drive, scaricalo prima nella cartella Download del telefono.")
                         } catch (t: Throwable) {
                             busyMessage = null
                             showDialog("Errore Importazione", t.message ?: "Errore imprevisto")
                         } finally {
                             CryptoEngine.wipe(pw)
+                            activeBusyJob = null
                         }
                     }
                 } else {
@@ -206,16 +216,18 @@ private fun IronKeyRoot(activity: FragmentActivity, app: IronKeyApp) {
                 }
             }
 
-            // SAF Import Excel (.xlsx / .xls / .ods / .csv / Google Sheets)
+            // SAF Import Excel (.xlsx / .xls / .ods / .csv) with 25s timeout + cancel button
             val excelLauncher = rememberLauncherForActivityResult(
                 ActivityResultContracts.OpenDocument()
             ) { uri: Uri? ->
                 if (uri != null) {
                     busyMessage = "Lettura foglio Excel / CSV..."
-                    scope.launch {
+                    activeBusyJob = scope.launch {
                         try {
-                            val res = withContext(Dispatchers.IO) {
-                                BackupManager.importSpreadsheetFromUri(activity, uri)
+                            val res = withTimeout(25_000L) {
+                                withContext(Dispatchers.IO) {
+                                    BackupManager.importSpreadsheetFromUri(activity, uri)
+                                }
                             }
                             res.onSuccess { imported ->
                                 withContext(Dispatchers.IO) {
@@ -234,12 +246,20 @@ private fun IronKeyRoot(activity: FragmentActivity, app: IronKeyApp) {
                                     err.message ?: "Formato file non riconosciuto."
                                 )
                             }
+                        } catch (_: TimeoutCancellationException) {
+                            busyMessage = null
+                            showDialog(
+                                "Lettura File Bloccata (Timeout)",
+                                "Il file selezionato non ha risposto entro 25 secondi (succede se il file è solo su Google Drive senza connessione).\n\nSoluzione: apri Google Drive, tocca i 3 puntini accanto al file Excel -> 'Scarica', poi selezionalo dalla cartella Download."
+                            )
                         } catch (t: Throwable) {
                             busyMessage = null
                             showDialog(
                                 "Errore Importazione Excel",
                                 t.message ?: "Errore durante il salvataggio nel database."
                             )
+                        } finally {
+                            activeBusyJob = null
                         }
                     }
                 }
@@ -319,8 +339,8 @@ private fun IronKeyRoot(activity: FragmentActivity, app: IronKeyApp) {
                                     session = session,
                                     trashEntries = trashEntries,
                                     onShareToGoogleDrive = { pw ->
-                                        busyMessage = "Cifratura vault per Google Drive..."
-                                        scope.launch {
+                                        busyMessage = "Creazione ironkey_vault.html..."
+                                        activeBusyJob = scope.launch {
                                             try {
                                                 val fileRes = withContext(Dispatchers.IO) {
                                                     val activeDao = session.dao() ?: error("Vault bloccato")
@@ -337,9 +357,9 @@ private fun IronKeyRoot(activity: FragmentActivity, app: IronKeyApp) {
                                                         cacheFile
                                                     )
                                                     val sendIntent = Intent(Intent.ACTION_SEND).apply {
-                                                        type = "application/octet-stream"
+                                                        type = "text/html"
                                                         putExtra(Intent.EXTRA_STREAM, contentUri)
-                                                        putExtra(Intent.EXTRA_SUBJECT, "ironkey_vault.ironkey")
+                                                        putExtra(Intent.EXTRA_SUBJECT, "ironkey_vault.html")
                                                         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                                                     }
                                                     activity.startActivity(
@@ -359,12 +379,13 @@ private fun IronKeyRoot(activity: FragmentActivity, app: IronKeyApp) {
                                                 showDialog("Errore Google Drive", t.message ?: "Errore imprevisto")
                                             } finally {
                                                 CryptoEngine.wipe(pw)
+                                                activeBusyJob = null
                                             }
                                         }
                                     },
                                     onExportLocalFile = { pw ->
                                         session.prepareSafOperation(pw)
-                                        localExportLauncher.launch("ironkey_vault.ironkey")
+                                        localExportLauncher.launch("ironkey_vault.html")
                                     },
                                     onImportIronKeyFile = { pw ->
                                         session.prepareSafOperation(pw)
@@ -482,10 +503,13 @@ private fun IronKeyRoot(activity: FragmentActivity, app: IronKeyApp) {
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .background(Color.Black.copy(alpha = 0.72f)),
+                                .background(Color.Black.copy(alpha = 0.78f)),
                             contentAlignment = Alignment.Center
                         ) {
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                modifier = Modifier.padding(24.dp)
+                            ) {
                                 CircularProgressIndicator(color = IronColors.CyanAccent)
                                 Spacer(Modifier.height(14.dp))
                                 Text(
@@ -493,6 +517,14 @@ private fun IronKeyRoot(activity: FragmentActivity, app: IronKeyApp) {
                                     color = IronColors.Ivory,
                                     style = MaterialTheme.typography.titleMedium
                                 )
+                                Spacer(Modifier.height(16.dp))
+                                OutlinedButton(onClick = {
+                                    activeBusyJob?.cancel()
+                                    activeBusyJob = null
+                                    busyMessage = null
+                                }) {
+                                    Text("Annulla", color = IronColors.Steel)
+                                }
                             }
                         }
                     }
