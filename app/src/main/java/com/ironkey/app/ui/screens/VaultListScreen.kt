@@ -269,7 +269,7 @@ fun VaultListScreen(
                                                 value = item.password,
                                                 clearAfterSeconds = clipboardClearSeconds
                                             )
-                                                onShowMessage("Password copiata (auto-pulizia " + clipboardClearSeconds + "s)")
+                                                onShowMessage("Password copiata (auto-pulizia ${clipboardClearSeconds}s)")
                                         }
                                     ) {
                                         Icon(Icons.Rounded.ContentCopy, contentDescription = "Copia password", tint = IronColors.Ivory)
