@@ -30,6 +30,29 @@ class VaultSessionManager(private val context: Context) {
 
     private var backgroundTimestamp: Long = 0L
 
+    @Volatile
+    private var suppressNextAutoLock: Boolean = false
+
+    @Volatile
+    private var pendingSafPassword: CharArray? = null
+
+    fun prepareSafOperation(password: CharArray) {
+        CryptoEngine.wipe(pendingSafPassword)
+        pendingSafPassword = password.copyOf()
+        CryptoEngine.wipe(password)
+        suppressNextAutoLock = true
+    }
+
+    fun consumeSafPassword(): CharArray? {
+        val pw = pendingSafPassword
+        pendingSafPassword = null
+        return pw
+    }
+
+    fun suppressNextAutoLockOnce() {
+        suppressNextAutoLock = true
+    }
+
     suspend fun refreshInitialState() {
         val cfg = preferences.getConfig()
         _state.value = when {
@@ -99,7 +122,6 @@ class VaultSessionManager(private val context: Context) {
         val wrappedDek = CryptoEngine.fromBase64(cfg.masterWrappedDekB64 ?: error("Slot master mancante"))
         val iv = CryptoEngine.fromBase64(cfg.masterWrappedIvB64 ?: error("IV master mancante"))
 
-        // Verify current password first
         val oldKek = CryptoEngine.deriveKeyArgon2id(currentPassword, salt)
         val dek = try {
             CryptoEngine.decryptAesGcm(wrappedDek, iv, oldKek)
@@ -110,7 +132,6 @@ class VaultSessionManager(private val context: Context) {
             CryptoEngine.wipe(currentPassword)
         }
 
-        // Re-wrap the same DEK with the new password (no DB re-encryption needed!)
         val newSalt = CryptoEngine.randomBytes(16)
         val newKek = CryptoEngine.deriveKeyArgon2id(newPassword, newSalt)
         try {
@@ -145,6 +166,8 @@ class VaultSessionManager(private val context: Context) {
         database = null
         CryptoEngine.wipe(currentDek)
         currentDek = null
+        CryptoEngine.wipe(pendingSafPassword)
+        pendingSafPassword = null
         if (_state.value == VaultState.UNLOCKED) {
             _state.value = VaultState.LOCKED
         }
@@ -156,6 +179,11 @@ class VaultSessionManager(private val context: Context) {
 
     suspend fun onAppForegrounded() {
         if (_state.value != VaultState.UNLOCKED) return
+        if (suppressNextAutoLock) {
+            suppressNextAutoLock = false
+            backgroundTimestamp = 0L
+            return
+        }
         val timeout = preferences.getConfig().autoLockSeconds
         if (timeout == 0) {
             lock()
