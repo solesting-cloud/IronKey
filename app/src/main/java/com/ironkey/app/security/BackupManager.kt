@@ -1,7 +1,10 @@
 package com.ironkey.app.security
 
+import android.content.ContentValues
 import android.content.Context
 import android.net.Uri
+import android.os.Environment
+import android.provider.MediaStore
 import android.util.Xml
 import com.ironkey.app.data.EntryType
 import com.ironkey.app.data.VaultEntry
@@ -448,6 +451,32 @@ function copyById(id) {
             fos.flush()
         }
         outFile
+    }
+
+    /**
+     * Fallback direct save to public Download/ folder via MediaStore (Android 10+ / API 29+).
+     * Requires zero permissions and works even when system DocumentsUI is disabled.
+     */
+    fun exportToDownloads(
+        context: Context,
+        entries: List<VaultEntry>,
+        masterPassword: CharArray
+    ): Result<String> = runCatching {
+        val outBytes = buildSelfContainedHtmlBytes(entries, masterPassword)
+        val fileName = "ironkey_vault_${System.currentTimeMillis() / 1000L}.html"
+        val resolver = context.contentResolver
+        val values = ContentValues().apply {
+            put(MediaStore.MediaColumns.DISPLAY_NAME, fileName)
+            put(MediaStore.MediaColumns.MIME_TYPE, "text/html")
+            put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
+        }
+        val itemUri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+            ?: error("Impossibile creare il file nella cartella Download")
+        resolver.openOutputStream(itemUri)?.use { out ->
+            out.write(outBytes)
+            out.flush()
+        } ?: error("Impossibile scrivere nella cartella Download")
+        "Download/$fileName"
     }
 
     fun exportToUri(

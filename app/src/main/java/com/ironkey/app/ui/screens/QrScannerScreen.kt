@@ -260,7 +260,7 @@ fun QrScannerScreen(
                     OutlinedButton(
                         onClick = {
                             statusError = null
-                            imagePickerLauncher.launch("image/*")
+                            runCatching { imagePickerLauncher.launch("image/*") }.onFailure { statusError = "Nessuna galleria disponibile sul dispositivo" }
                         },
                         modifier = Modifier.weight(1f),
                         shape = RoundedCornerShape(10.dp)

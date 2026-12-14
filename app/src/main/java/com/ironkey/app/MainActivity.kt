@@ -77,14 +77,172 @@ private fun IronKeyRoot(activity: FragmentActivity, app: IronKeyApp) {
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
 
-    LaunchedEffect(Unit) {
-        session.refreshInitialState()
+    var busyMessage by remember { mutableStateOf<String?>(null) }
+    var activeBusyJob by remember { mutableStateOf<Job?>(null) }
+    var statusDialogTitle by remember { mutableStateOf<String?>(null) }
+    var statusDialogBody by remember { mutableStateOf<String?>(null) }
+
+    fun showDialog(title: String, body: String) {
+        statusDialogTitle = title
+        statusDialogBody = body
     }
 
     fun showMsg(msg: String) {
         scope.launch {
             runCatching { snackbarHostState.showSnackbar(msg) }
         }
+    }
+
+    fun handleBackupImportUri(uri: Uri?) {
+        val pw = session.consumeSafPassword()
+        if (uri == null || pw == null) {
+            CryptoEngine.wipe(pw)
+            return
+        }
+        busyMessage = "Decifratura backup IronKey..."
+        activeBusyJob = scope.launch {
+            try {
+                val res = withTimeout(25_000L) {
+                    withContext(Dispatchers.IO) {
+                        BackupManager.importFromUri(activity, uri, pw)
+                    }
+                }
+                res.onSuccess { imported ->
+                    withContext(Dispatchers.IO) {
+                        val activeDao = session.dao() ?: error("Vault bloccato")
+                        activeDao.upsertAll(imported)
+                    }
+                    busyMessage = null
+                    showDialog(
+                        "Ripristino Completato",
+                        "Importati ${imported.size} elementi nel tuo vault IronKey."
+                    )
+                }.onFailure { err ->
+                    busyMessage = null
+                    showDialog(
+                        "Errore Importazione Backup",
+                        err.message ?: "Password errata o file non valido."
+                    )
+                }
+            } catch (_: TimeoutCancellationException) {
+                busyMessage = null
+                showDialog(
+                    "Timeout Lettura File",
+                    "Il file non ha risposto entro 25 secondi. Se si trova su Google Drive, scaricalo prima nella cartella Download del telefono."
+                )
+            } catch (t: Throwable) {
+                busyMessage = null
+                showDialog("Errore Importazione", t.message ?: "Errore imprevisto")
+            } finally {
+                CryptoEngine.wipe(pw)
+                activeBusyJob = null
+            }
+        }
+    }
+
+    fun handleSpreadsheetImportUri(uri: Uri?) {
+        if (uri == null) return
+        busyMessage = "Lettura foglio Excel / CSV..."
+        activeBusyJob = scope.launch {
+            try {
+                val res = withTimeout(25_000L) {
+                    withContext(Dispatchers.IO) {
+                        BackupManager.importSpreadsheetFromUri(activity, uri)
+                    }
+                }
+                res.onSuccess { imported ->
+                    withContext(Dispatchers.IO) {
+                        val activeDao = session.dao() ?: error("Vault bloccato")
+                        activeDao.upsertAll(imported)
+                    }
+                    busyMessage = null
+                    showDialog(
+                        "Importazione Excel Completata",
+                        "Importate ${imported.size} password nel vault (categoria Excel).\n\nPer sicurezza, elimina il vecchio file Excel non cifrato dal telefono o da Drive."
+                    )
+                }.onFailure { err ->
+                    busyMessage = null
+                    showDialog(
+                        "Impossibile Leggere il File",
+                        err.message ?: "Formato file non riconosciuto."
+                    )
+                }
+            } catch (_: TimeoutCancellationException) {
+                busyMessage = null
+                showDialog(
+                    "Lettura File Bloccata (Timeout)",
+                    "Il file selezionato non ha risposto entro 25 secondi.\n\nSoluzione: apri Google Drive, tocca i 3 puntini accanto al file -> 'Scarica', poi selezionalo dalla cartella Download."
+                )
+            } catch (t: Throwable) {
+                busyMessage = null
+                showDialog(
+                    "Errore Importazione Excel",
+                    t.message ?: "Errore durante il salvataggio nel database."
+                )
+            } finally {
+                activeBusyJob = null
+            }
+        }
+    }
+
+    // Top-level ActivityResultLaunchers (registered outside conditional UI states)
+    val localExportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("text/html")
+    ) { uri: Uri? ->
+        val pw = session.consumeSafPassword()
+        if (uri != null && pw != null) {
+            busyMessage = "Cifratura e salvataggio file..."
+            activeBusyJob = scope.launch {
+                try {
+                    val res = withContext(Dispatchers.IO) {
+                        val activeDao = session.dao() ?: error("Vault bloccato")
+                        val all = activeDao.getAllActiveEntries()
+                        BackupManager.exportToUri(activity, uri, all, pw)
+                    }
+                    busyMessage = null
+                    res.onSuccess { count ->
+                        session.preferences.updateLastSyncTimestamp()
+                        showDialog(
+                            "Esportazione Completata",
+                            "Salvati $count elementi nel file auto-apribile ironkey_vault.html."
+                        )
+                    }.onFailure { err ->
+                        showDialog(
+                            "Errore Salvataggio Locale",
+                            err.message ?: "Impossibile scrivere il file."
+                        )
+                    }
+                } catch (t: Throwable) {
+                    busyMessage = null
+                    showDialog("Errore Salvataggio", t.message ?: "Errore imprevisto")
+                } finally {
+                    CryptoEngine.wipe(pw)
+                    activeBusyJob = null
+                }
+            }
+        } else {
+            CryptoEngine.wipe(pw)
+        }
+    }
+
+    val importOpenDocLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? -> handleBackupImportUri(uri) }
+
+    val importGetContentLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.GetContent()
+    ) { uri: Uri? -> handleBackupImportUri(uri) }
+
+    val excelOpenDocLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? -> handleSpreadsheetImportUri(uri) }
+
+    val excelGetContentLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.GetContent()
+    ) { uri: Uri? -> handleSpreadsheetImportUri(uri) }
+
+    LaunchedEffect(Unit) {
+        session.refreshInitialState()
     }
 
     when (vaultState) {
@@ -119,151 +277,6 @@ private fun IronKeyRoot(activity: FragmentActivity, app: IronKeyApp) {
             var editingEntryBuffer by remember { mutableStateOf<VaultEntry?>(null) }
             var scannedTotpSecret by remember { mutableStateOf<String?>(null) }
             var scannedTotpIssuer by remember { mutableStateOf<String?>(null) }
-            var busyMessage by remember { mutableStateOf<String?>(null) }
-            var activeBusyJob by remember { mutableStateOf<Job?>(null) }
-            var statusDialogTitle by remember { mutableStateOf<String?>(null) }
-            var statusDialogBody by remember { mutableStateOf<String?>(null) }
-
-            fun showDialog(title: String, body: String) {
-                statusDialogTitle = title
-                statusDialogBody = body
-            }
-
-            // Local SAF Export (Telefono / USB) -> ironkey_vault.html
-            val localExportLauncher = rememberLauncherForActivityResult(
-                ActivityResultContracts.CreateDocument("text/html")
-            ) { uri: Uri? ->
-                val pw = session.consumeSafPassword()
-                if (uri != null && pw != null) {
-                    busyMessage = "Cifratura e salvataggio file..."
-                    activeBusyJob = scope.launch {
-                        try {
-                            val res = withContext(Dispatchers.IO) {
-                                val activeDao = session.dao() ?: error("Vault bloccato")
-                                val all = activeDao.getAllActiveEntries()
-                                BackupManager.exportToUri(activity, uri, all, pw)
-                            }
-                            busyMessage = null
-                            res.onSuccess { count ->
-                                session.preferences.updateLastSyncTimestamp()
-                                showDialog(
-                                    "Esportazione Completata",
-                                    "Salvati $count elementi nel file auto-apribile ironkey_vault.html."
-                                )
-                            }.onFailure { err ->
-                                showDialog(
-                                    "Errore Salvataggio Locale",
-                                    err.message ?: "Impossibile scrivere il file."
-                                )
-                            }
-                        } catch (t: Throwable) {
-                            busyMessage = null
-                            showDialog("Errore Salvataggio", t.message ?: "Errore imprevisto")
-                        } finally {
-                            CryptoEngine.wipe(pw)
-                            activeBusyJob = null
-                        }
-                    }
-                } else {
-                    CryptoEngine.wipe(pw)
-                }
-            }
-
-            // SAF Import (ironkey_vault.html or .ironkey)
-            val importLauncher = rememberLauncherForActivityResult(
-                ActivityResultContracts.OpenDocument()
-            ) { uri: Uri? ->
-                val pw = session.consumeSafPassword()
-                if (uri != null && pw != null) {
-                    busyMessage = "Decifratura backup IronKey..."
-                    activeBusyJob = scope.launch {
-                        try {
-                            val res = withTimeout(25_000L) {
-                                withContext(Dispatchers.IO) {
-                                    BackupManager.importFromUri(activity, uri, pw)
-                                }
-                            }
-                            res.onSuccess { imported ->
-                                withContext(Dispatchers.IO) {
-                                    val activeDao = session.dao() ?: error("Vault bloccato")
-                                    activeDao.upsertAll(imported)
-                                }
-                                busyMessage = null
-                                showDialog(
-                                    "Ripristino Completato",
-                                    "Importati ${imported.size} elementi nel tuo vault IronKey."
-                                )
-                            }.onFailure { err ->
-                                busyMessage = null
-                                showDialog(
-                                    "Errore Importazione Backup",
-                                    err.message ?: "Password errata o file non valido."
-                                )
-                            }
-                        } catch (_: TimeoutCancellationException) {
-                            busyMessage = null
-                            showDialog("Timeout Lettura File", "Il file non ha risposto entro 25 secondi. Se si trova su Google Drive, scaricalo prima nella cartella Download del telefono.")
-                        } catch (t: Throwable) {
-                            busyMessage = null
-                            showDialog("Errore Importazione", t.message ?: "Errore imprevisto")
-                        } finally {
-                            CryptoEngine.wipe(pw)
-                            activeBusyJob = null
-                        }
-                    }
-                } else {
-                    CryptoEngine.wipe(pw)
-                }
-            }
-
-            // SAF Import Excel (.xlsx / .xls / .ods / .csv) with 25s timeout + cancel button
-            val excelLauncher = rememberLauncherForActivityResult(
-                ActivityResultContracts.OpenDocument()
-            ) { uri: Uri? ->
-                if (uri != null) {
-                    busyMessage = "Lettura foglio Excel / CSV..."
-                    activeBusyJob = scope.launch {
-                        try {
-                            val res = withTimeout(25_000L) {
-                                withContext(Dispatchers.IO) {
-                                    BackupManager.importSpreadsheetFromUri(activity, uri)
-                                }
-                            }
-                            res.onSuccess { imported ->
-                                withContext(Dispatchers.IO) {
-                                    val activeDao = session.dao() ?: error("Vault bloccato")
-                                    activeDao.upsertAll(imported)
-                                }
-                                busyMessage = null
-                                showDialog(
-                                    "Importazione Excel Completata",
-                                    "Importate ${imported.size} password nel vault (categoria Excel).\n\nPer sicurezza, elimina il vecchio file Excel non cifrato dal telefono o da Drive."
-                                )
-                            }.onFailure { err ->
-                                busyMessage = null
-                                showDialog(
-                                    "Impossibile Leggere il File",
-                                    err.message ?: "Formato file non riconosciuto."
-                                )
-                            }
-                        } catch (_: TimeoutCancellationException) {
-                            busyMessage = null
-                            showDialog(
-                                "Lettura File Bloccata (Timeout)",
-                                "Il file selezionato non ha risposto entro 25 secondi (succede se il file è solo su Google Drive senza connessione).\n\nSoluzione: apri Google Drive, tocca i 3 puntini accanto al file Excel -> 'Scarica', poi selezionalo dalla cartella Download."
-                            )
-                        } catch (t: Throwable) {
-                            busyMessage = null
-                            showDialog(
-                                "Errore Importazione Excel",
-                                t.message ?: "Errore durante il salvataggio nel database."
-                            )
-                        } finally {
-                            activeBusyJob = null
-                        }
-                    }
-                }
-            }
 
             val clipboardClearSec = config?.clipboardClearSeconds ?: 30
 
@@ -385,15 +398,70 @@ private fun IronKeyRoot(activity: FragmentActivity, app: IronKeyApp) {
                                     },
                                     onExportLocalFile = { pw ->
                                         session.prepareSafOperation(pw)
-                                        localExportLauncher.launch("ironkey_vault.html")
+                                        val launched = runCatching {
+                                            localExportLauncher.launch("ironkey_vault.html")
+                                        }.isSuccess
+                                        if (!launched) {
+                                            // Fallback: write directly into Download/ via MediaStore.Downloads
+                                            val fallbackPw = session.consumeSafPassword()
+                                            if (fallbackPw != null) {
+                                                busyMessage = "Salvataggio in Download..."
+                                                activeBusyJob = scope.launch {
+                                                    try {
+                                                        val res = withContext(Dispatchers.IO) {
+                                                            val activeDao = session.dao() ?: error("Vault bloccato")
+                                                            val all = activeDao.getAllActiveEntries()
+                                                            BackupManager.exportToDownloads(activity, all, fallbackPw)
+                                                        }
+                                                        busyMessage = null
+                                                        res.onSuccess { savedPath ->
+                                                            session.preferences.updateLastSyncTimestamp()
+                                                            showDialog(
+                                                                "Salvato nella cartella Download",
+                                                                "Il selettore file di sistema non è disponibile su questo dispositivo, quindi IronKey ha salvato il file auto-apribile direttamente in:\n\n$savedPath"
+                                                            )
+                                                        }.onFailure { err ->
+                                                            showDialog(
+                                                                "Errore Salvataggio",
+                                                                err.message ?: "Impossibile salvare il file."
+                                                            )
+                                                        }
+                                                    } finally {
+                                                        CryptoEngine.wipe(fallbackPw)
+                                                        activeBusyJob = null
+                                                    }
+                                                }
+                                            }
+                                        }
                                     },
                                     onImportIronKeyFile = { pw ->
                                         session.prepareSafOperation(pw)
-                                        importLauncher.launch(arrayOf("*/*"))
+                                        val opened = runCatching {
+                                            importOpenDocLauncher.launch(arrayOf("*/*"))
+                                        }.isSuccess || runCatching {
+                                            importGetContentLauncher.launch("*/*")
+                                        }.isSuccess
+                                        if (!opened) {
+                                            CryptoEngine.wipe(session.consumeSafPassword())
+                                            showDialog(
+                                                "Gestore File Non Trovato",
+                                                "Nessun selettore file di sistema attivo su questo telefono. Installa 'Files di Google' dal Play Store per selezionare i file."
+                                            )
+                                        }
                                     },
                                     onImportExcelOrCsv = {
                                         session.suppressNextAutoLockOnce()
-                                        excelLauncher.launch(arrayOf("*/*"))
+                                        val opened = runCatching {
+                                            excelOpenDocLauncher.launch(arrayOf("*/*"))
+                                        }.isSuccess || runCatching {
+                                            excelGetContentLauncher.launch("*/*")
+                                        }.isSuccess
+                                        if (!opened) {
+                                            showDialog(
+                                                "Gestore File Non Trovato",
+                                                "Nessun selettore file di sistema attivo su questo telefono. Installa 'Files di Google' dal Play Store per selezionare i file."
+                                            )
+                                        }
                                     },
                                     onRestoreTrash = { id ->
                                         scope.launch(Dispatchers.IO) {
