@@ -2,6 +2,7 @@ package com.ironkey.app
 
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -16,6 +17,10 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import androidx.fragment.app.FragmentActivity
@@ -47,11 +52,39 @@ class MainActivity : FragmentActivity() {
         )
 
         val app = application as IronKeyApp
+        captureIncomingIntent(intent, app)
 
         setContent {
             IronKeyTheme {
                 IronKeyRoot(activity = this, app = app)
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        captureIncomingIntent(intent, application as IronKeyApp)
+    }
+
+    private fun captureIncomingIntent(intent: Intent?, app: IronKeyApp) {
+        if (intent == null) return
+        val uri: Uri? = when (intent.action) {
+            Intent.ACTION_SEND -> {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+                } else {
+                    @Suppress("DEPRECATION")
+                    intent.getParcelableExtra(Intent.EXTRA_STREAM)
+                } ?: intent.clipData?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.uri
+            }
+            Intent.ACTION_VIEW -> {
+                intent.data ?: intent.clipData?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.uri
+            }
+            else -> null
+        }
+        if (uri != null) {
+            app.session.setIncomingImportUri(uri)
         }
     }
 }
@@ -84,6 +117,11 @@ private fun IronKeyRoot(activity: FragmentActivity, app: IronKeyApp) {
     var statusDialogTitle by remember { mutableStateOf<String?>(null) }
     var statusDialogBody by remember { mutableStateOf<String?>(null) }
     var builtInPickerMode by remember { mutableStateOf<PickerFilterMode?>(null) }
+
+    // State for incoming IronKey backup shared from Google Drive / external app
+    var pendingIncomingBackupBytes by remember { mutableStateOf<ByteArray?>(null) }
+    var incomingBackupPassword by remember { mutableStateOf("") }
+    var showIncomingBackupPw by remember { mutableStateOf(true) }
 
     fun showDialog(title: String, body: String) {
         statusDialogTitle = title
@@ -188,6 +226,68 @@ private fun IronKeyRoot(activity: FragmentActivity, app: IronKeyApp) {
         }
     }
 
+    // Automatically process any file sent from Google Drive ("Invia una copia" / "Apri con") once unlocked
+    val incomingUri by session.incomingImportUri.collectAsState()
+    LaunchedEffect(vaultState, incomingUri) {
+        if (vaultState == VaultState.UNLOCKED && incomingUri != null) {
+            val uriToRead = session.consumeIncomingImportUri() ?: return@LaunchedEffect
+            busyMessage = "Lettura file da Google Drive..."
+            activeBusyJob = scope.launch {
+                try {
+                    val bytes = withTimeout(25_000L) {
+                        withContext(Dispatchers.IO) {
+                            BackupManager.readBytesFromUri(activity, uriToRead)
+                        }
+                    }
+                    if (BackupManager.isIronKeyBackupBytes(bytes)) {
+                        val defaultPw = withContext(Dispatchers.Default) {
+                            session.getUnlockedMasterPassword()
+                        }
+                        busyMessage = null
+                        incomingBackupPassword = defaultPw
+                        showIncomingBackupPw = true
+                        pendingIncomingBackupBytes = bytes
+                    } else {
+                        val res = withContext(Dispatchers.IO) {
+                            BackupManager.importSpreadsheetFromBytes(bytes)
+                        }
+                        res.onSuccess { imported ->
+                            withContext(Dispatchers.IO) {
+                                val activeDao = session.dao() ?: error("Vault bloccato")
+                                activeDao.upsertAll(imported)
+                            }
+                            busyMessage = null
+                            showDialog(
+                                "Importazione da Google Drive Completata",
+                                "Importate ${imported.size} password nel tuo vault (categoria Excel)."
+                            )
+                        }.onFailure { err ->
+                            busyMessage = null
+                            showDialog(
+                                "Impossibile Importare il File",
+                                err.message ?: "Formato file non riconosciuto."
+                            )
+                        }
+                    }
+                } catch (_: TimeoutCancellationException) {
+                    busyMessage = null
+                    showDialog(
+                        "Timeout Lettura da Drive",
+                        "Google Drive non ha risposto entro 25 secondi. Riprova quando hai connessione attiva."
+                    )
+                } catch (t: Throwable) {
+                    busyMessage = null
+                    showDialog(
+                        "Errore Lettura File Ricevuto",
+                        t.message ?: "Impossibile leggere il file inviato."
+                    )
+                } finally {
+                    activeBusyJob = null
+                }
+            }
+        }
+    }
+
     val localExportLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("text/html")
     ) { uri: Uri? ->
@@ -224,58 +324,6 @@ private fun IronKeyRoot(activity: FragmentActivity, app: IronKeyApp) {
             }
         } else {
             CryptoEngine.wipe(pw)
-        }
-    }
-
-    val genericActivityResultLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.StartActivityForResult()
-    ) { result ->
-        val uri = result.data?.data
-        val mode = builtInPickerMode
-        if (uri != null) {
-            builtInPickerMode = null
-            if (mode == PickerFilterMode.BACKUP) {
-                handleBackupImportUri(uri)
-            } else {
-                handleSpreadsheetImportUri(uri)
-            }
-        } else {
-            // User cancelled external picker -> wipe any pending backup password
-            if (mode == PickerFilterMode.BACKUP) {
-                CryptoEngine.wipe(session.consumeSafPassword())
-            }
-            builtInPickerMode = null
-        }
-    }
-
-    fun launchSystemOrBuiltInPicker(mode: PickerFilterMode) {
-        val getContentIntent = Intent(Intent.ACTION_GET_CONTENT).apply {
-            type = "*/*"
-            addCategory(Intent.CATEGORY_OPENABLE)
-        }
-        val openDocIntent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
-            type = "*/*"
-            addCategory(Intent.CATEGORY_OPENABLE)
-        }
-
-        val pm = activity.packageManager
-        val hasSystemHandler =
-            getContentIntent.resolveActivity(pm) != null || openDocIntent.resolveActivity(pm) != null
-
-        if (hasSystemHandler) {
-            builtInPickerMode = mode
-            val baseIntent = if (openDocIntent.resolveActivity(pm) != null) openDocIntent else getContentIntent
-            val chooser = Intent.createChooser(baseIntent, mode.title)
-            val launched = runCatching {
-                genericActivityResultLauncher.launch(chooser)
-            }.isSuccess
-            if (!launched) {
-                // System picker failed -> open IronKey's own built-in file browser
-                builtInPickerMode = mode
-            }
-        } else {
-            // No system picker on device (e.g. disabled DocumentsUI) -> open IronKey's built-in file browser!
-            builtInPickerMode = mode
         }
     }
 
@@ -473,12 +521,10 @@ private fun IronKeyRoot(activity: FragmentActivity, app: IronKeyApp) {
                                     },
                                     onImportIronKeyFile = { pw ->
                                         session.prepareSafOperation(pw)
-                                        // Open IronKey's built-in file picker directly so it never fails on phones without DocumentsUI!
                                         builtInPickerMode = PickerFilterMode.BACKUP
                                     },
                                     onImportExcelOrCsv = {
                                         session.suppressNextAutoLockOnce()
-                                        // Open IronKey's built-in file picker directly so it never fails on phones without DocumentsUI!
                                         builtInPickerMode = PickerFilterMode.SPREADSHEET
                                     },
                                     onRestoreTrash = { id ->
@@ -585,7 +631,92 @@ private fun IronKeyRoot(activity: FragmentActivity, app: IronKeyApp) {
                         }
                     }
 
-                    // Built-in In-App File Browser Dialog (works on all phones even without DocumentsUI)
+                    // Password dialog for incoming IronKey backup shared from Google Drive
+                    val incomingBytes = pendingIncomingBackupBytes
+                    if (incomingBytes != null) {
+                        AlertDialog(
+                            onDismissRequest = {
+                                pendingIncomingBackupBytes = null
+                                incomingBackupPassword = ""
+                            },
+                            title = { Text("Importa Backup da Google Drive") },
+                            text = {
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Text(
+                                        "Backup IronKey ricevuto! Conferma la password del file per ripristinare le credenziali:",
+                                        style = MaterialTheme.typography.bodySmall
+                                    )
+                                    OutlinedTextField(
+                                        value = incomingBackupPassword,
+                                        onValueChange = { incomingBackupPassword = it },
+                                        label = { Text("Password file") },
+                                        singleLine = true,
+                                        textStyle = LocalTextStyle.current.copy(fontFamily = FontFamily.Monospace),
+                                        visualTransformation = if (showIncomingBackupPw) VisualTransformation.None else PasswordVisualTransformation(),
+                                        trailingIcon = {
+                                            IconButton(onClick = { showIncomingBackupPw = !showIncomingBackupPw }) {
+                                                Icon(
+                                                    imageVector = if (showIncomingBackupPw) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                                    contentDescription = "Mostra/Nascondi",
+                                                    tint = IronColors.CyanAccent
+                                                )
+                                            }
+                                        }
+                                    )
+                                }
+                            },
+                            confirmButton = {
+                                TextButton(
+                                    enabled = incomingBackupPassword.isNotBlank(),
+                                    onClick = {
+                                        val pwChars = incomingBackupPassword.toCharArray()
+                                        val bytesCopy = incomingBytes
+                                        pendingIncomingBackupBytes = null
+                                        incomingBackupPassword = ""
+                                        busyMessage = "Decifratura backup..."
+                                        activeBusyJob = scope.launch {
+                                            try {
+                                                val res = withContext(Dispatchers.IO) {
+                                                    BackupManager.importFromBytes(bytesCopy, pwChars)
+                                                }
+                                                res.onSuccess { imported ->
+                                                    withContext(Dispatchers.IO) {
+                                                        val activeDao = session.dao() ?: error("Vault bloccato")
+                                                        activeDao.upsertAll(imported)
+                                                    }
+                                                    busyMessage = null
+                                                    showDialog(
+                                                        "Ripristino Completato",
+                                                        "Importati ${imported.size} elementi da Google Drive nel tuo vault."
+                                                    )
+                                                }.onFailure { err ->
+                                                    busyMessage = null
+                                                    showDialog(
+                                                        "Password Errata",
+                                                        err.message ?: "Impossibile decifrare il backup."
+                                                    )
+                                                }
+                                            } finally {
+                                                CryptoEngine.wipe(pwChars)
+                                                activeBusyJob = null
+                                            }
+                                        }
+                                    }
+                                ) {
+                                    Text("IMPORTA", color = IronColors.CyanAccent, fontWeight = FontWeight.Bold)
+                                }
+                            },
+                            dismissButton = {
+                                TextButton(onClick = {
+                                    pendingIncomingBackupBytes = null
+                                    incomingBackupPassword = ""
+                                }) {
+                                    Text("Annulla")
+                                }
+                            }
+                        )
+                    }
+
                     val activePicker = builtInPickerMode
                     if (activePicker != null) {
                         BuiltInFilePickerDialog(

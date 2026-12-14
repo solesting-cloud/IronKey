@@ -515,12 +515,27 @@ function copyById(id) {
     /**
      * Imports either a self-opening ironkey_vault.html OR a legacy .ironkey JSON file.
      */
+    fun isIronKeyBackupBytes(bytes: ByteArray): Boolean {
+        val sample = bytes.take(4096).toByteArray().toString(Charsets.UTF_8)
+        return sample.contains("ironkey-vault") || sample.contains("id=\"ironkey-data\"")
+    }
+
+    fun readBytesFromUri(context: Context, uri: Uri): ByteArray = readAllBytesFromUri(context, uri)
+
     fun importFromUri(
         context: Context,
         uri: Uri,
         backupPassword: CharArray
+    ): Result<List<VaultEntry>> = importFromBytes(
+        runCatching { readAllBytesFromUri(context, uri) }.getOrElse { return Result.failure(it) },
+        backupPassword
+    )
+
+    fun importFromBytes(
+        rawBytes: ByteArray,
+        backupPassword: CharArray
     ): Result<List<VaultEntry>> = runCatching {
-        val rawText = readAllBytesFromUri(context, uri).toString(Charsets.UTF_8).trim()
+        val rawText = rawBytes.toString(Charsets.UTF_8).trim()
         val jsonText = if (rawText.startsWith("<")) {
             val marker = "<script id=\"ironkey-data\" type=\"application/json\">"
             val start = rawText.indexOf(marker)
@@ -623,8 +638,11 @@ function copyById(id) {
         error("Impossibile leggere il file selezionato. Se si trova su Google Drive, scaricalo prima nella cartella Download del telefono.")
     }
 
-    fun importSpreadsheetFromUri(context: Context, uri: Uri): Result<List<VaultEntry>> = runCatching {
-        val bytes = readAllBytesFromUri(context, uri)
+    fun importSpreadsheetFromUri(context: Context, uri: Uri): Result<List<VaultEntry>> = importSpreadsheetFromBytes(
+        runCatching { readAllBytesFromUri(context, uri) }.getOrElse { return Result.failure(it) }
+    )
+
+    fun importSpreadsheetFromBytes(bytes: ByteArray): Result<List<VaultEntry>> = runCatching {
         require(bytes.isNotEmpty()) { "Il file selezionato è vuoto (0 byte)." }
 
         val isZip = bytes.size >= 4 &&

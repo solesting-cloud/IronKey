@@ -76,7 +76,7 @@ fun BuiltInFilePickerDialog(
     var currentDir by remember { mutableStateOf<File?>(defaultDir) }
     var showAllFiles by remember { mutableStateOf(false) }
     var refreshTrigger by remember { mutableIntStateOf(0) }
-    var externalPickerError by remember { mutableStateOf<String?>(null) }
+    var showDriveGuideCard by remember { mutableStateOf(false) }
 
     var hasAllFilesAccess by remember {
         mutableStateOf(checkStoragePermission(context))
@@ -89,7 +89,6 @@ fun BuiltInFilePickerDialog(
         refreshTrigger++
     }
 
-    // External chooser launcher (Google Drive app, OEM File Managers, etc.)
     val externalPickerLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) { result ->
@@ -100,28 +99,47 @@ fun BuiltInFilePickerDialog(
     }
 
     fun launchGoogleDriveOrExternalApp() {
-        externalPickerError = null
         onBeforeExternalPicker()
 
-        val getContentIntent = Intent(Intent.ACTION_GET_CONTENT).apply {
-            type = "*/*"
-            addCategory(Intent.CATEGORY_OPENABLE)
-        }
-        val openDocIntent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
-            type = "*/*"
-            addCategory(Intent.CATEGORY_OPENABLE)
+        val candidates = listOf(
+            // 1. Direct system DocumentsUI (includes Google Drive provider when enabled)
+            Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                type = "*/*"
+                addCategory(Intent.CATEGORY_OPENABLE)
+            },
+            // 2. Standard GET_CONTENT without chooser wrapper
+            Intent(Intent.ACTION_GET_CONTENT).apply {
+                type = "*/*"
+                addCategory(Intent.CATEGORY_OPENABLE)
+            },
+            // 3. Direct Google Drive picker intent
+            Intent(Intent.ACTION_GET_CONTENT).apply {
+                type = "*/*"
+                setPackage("com.google.android.apps.docs")
+            },
+            Intent(Intent.ACTION_PICK).apply {
+                setPackage("com.google.android.apps.docs")
+            }
+        )
+
+        for (intent in candidates) {
+            val ok = runCatching {
+                externalPickerLauncher.launch(intent)
+            }.isSuccess
+            if (ok) return
         }
 
-        val chooser = Intent.createChooser(getContentIntent, mode.title).apply {
-            putExtra(Intent.EXTRA_INITIAL_INTENTS, arrayOf(openDocIntent))
-        }
+        // System cloud picker (DocumentsUI) is disabled on this phone:
+        // show guide to share/open directly from Google Drive app into IronKey!
+        showDriveGuideCard = true
+    }
 
-        val launched = runCatching {
-            externalPickerLauncher.launch(chooser)
-        }.isSuccess
-
-        if (!launched) {
-            externalPickerError = "Nessuna app esterna (es. Google Drive) disponibile per la selezione."
+    fun openGoogleDriveApp() {
+        onBeforeExternalPicker()
+        val driveIntent = context.packageManager.getLaunchIntentForPackage("com.google.android.apps.docs")
+        if (driveIntent != null) {
+            driveIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            runCatching { context.startActivity(driveIntent) }
         }
     }
 
@@ -169,10 +187,9 @@ fun BuiltInFilePickerDialog(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 260.dp, max = 440.dp),
+                    .heightIn(min = 260.dp, max = 460.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                // Direct button to pick from Google Drive or external file apps
                 OutlinedButton(
                     onClick = { launchGoogleDriveOrExternalApp() },
                     modifier = Modifier.fillMaxWidth(),
@@ -188,15 +205,40 @@ fun BuiltInFilePickerDialog(
                     )
                 }
 
-                if (externalPickerError != null) {
-                    Text(
-                        text = externalPickerError!!,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = IronColors.Crimson
-                    )
+                if (showDriveGuideCard) {
+                    Surface(
+                        color = IronColors.Slate,
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, IronColors.CyanAccent),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(
+                                "Importa direttamente dall'app Google Drive:",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = IronColors.CyanAccent
+                            )
+                            Text(
+                                "Sul tuo telefono il selettore cloud di sistema è disattivato. Apri Google Drive, tocca i 3 puntini (⋮) accanto al file Excel o al backup, scegli 'Invia una copia' (oppure 'Apri con') e seleziona IronKey.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = IronColors.Ivory
+                            )
+                            val hasDriveApp = remember {
+                                context.packageManager.getLaunchIntentForPackage("com.google.android.apps.docs") != null
+                            }
+                            if (hasDriveApp) {
+                                Button(
+                                    onClick = { openGoogleDriveApp() },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(8.dp)
+                                ) {
+                                    Text("Apri App Google Drive", fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+                    }
                 }
 
-                // Quick local folder shortcuts: Download | Documenti | Radice
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     FilterChip(
                         selected = currentDir?.name.equals("Download", ignoreCase = true),
@@ -288,7 +330,7 @@ fun BuiltInFilePickerDialog(
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            text = "Nessun file locale trovato qui.\nUsa 'Sfoglia su Google Drive / Altre App' in alto oppure copia il file in Download.",
+                            text = "Nessun file locale trovato qui.\nPuoi anche inviare il file direttamente da Google Drive -> Invia una copia -> IronKey.",
                             style = MaterialTheme.typography.bodySmall,
                             color = IronColors.Steel
                         )

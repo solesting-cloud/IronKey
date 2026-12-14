@@ -39,6 +39,7 @@ fun LockScreen(
     session: VaultSessionManager
 ) {
     val config by session.preferences.configFlow.collectAsState(initial = null)
+    val pendingIncomingUri by session.incomingImportUri.collectAsState()
     var password by remember { mutableStateOf("") }
     var showPassword by remember { mutableStateOf(false) }
     var isUnlocking by remember { mutableStateOf(false) }
@@ -147,6 +148,14 @@ fun LockScreen(
 
         IronCard(modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(20.dp)) {
+                if (pendingIncomingUri != null) {
+                    Text(
+                        "File ricevuto da Google Drive / app esterna: sblocca il vault per importarlo subito.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = IronColors.CyanAccent
+                    )
+                    Spacer(Modifier.height(12.dp))
+                }
                 if (needsPeriodicMasterCheck) {
                     Text(
                         "Controllo periodico (14 giorni): inserisci la Master Password per mantenerla attiva nella memoria.",

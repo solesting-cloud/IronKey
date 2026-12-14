@@ -1,6 +1,7 @@
 package com.ironkey.app.data
 
 import android.content.Context
+import android.net.Uri
 import com.ironkey.app.security.CryptoEngine
 import com.ironkey.app.security.VaultPreferences
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -21,6 +22,19 @@ class VaultSessionManager(private val context: Context) {
 
     private val _state = MutableStateFlow(VaultState.LOADING)
     val state: StateFlow<VaultState> = _state.asStateFlow()
+
+    private val _incomingImportUri = MutableStateFlow<Uri?>(null)
+    val incomingImportUri: StateFlow<Uri?> = _incomingImportUri.asStateFlow()
+
+    fun setIncomingImportUri(uri: Uri?) {
+        _incomingImportUri.value = uri
+    }
+
+    fun consumeIncomingImportUri(): Uri? {
+        val u = _incomingImportUri.value
+        _incomingImportUri.value = null
+        return u
+    }
 
     @Volatile
     private var currentDek: ByteArray? = null
