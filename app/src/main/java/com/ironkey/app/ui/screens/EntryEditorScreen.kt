@@ -23,6 +23,16 @@ import com.ironkey.app.security.PasswordGenerator
 import com.ironkey.app.ui.components.CategoryFolderSelector
 import com.ironkey.app.ui.theme.IronColors
 
+private fun createStrongRandomPassword(): String {
+    return PasswordGenerator.generate(
+        length = 20,
+        useUpper = true,
+        useLower = true,
+        useDigits = true,
+        useSymbols = true
+    )
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun EntryEditorScreen(
@@ -182,13 +192,7 @@ fun EntryEditorScreen(
                             Row {
                                 IconButton(
                                     onClick = {
-                                        password = PasswordGenerator.generate(
-                                            length = 20,
-                                            useUpper = true,
-                                            useLower = true,
-                                            useDigits = true,
-                                            useSymbols = true
-                                        )
+                                        password = createStrongRandomPassword()
                                         showPassword = true
                                     }
                                 ) {
