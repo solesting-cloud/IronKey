@@ -8,23 +8,27 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.QrCodeScanner
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import com.ironkey.app.data.EntryType
 import com.ironkey.app.data.VaultEntry
 import com.ironkey.app.security.PasswordGenerator
-import com.ironkey.app.ui.components.StrengthMeter
+import com.ironkey.app.ui.components.CategoryFolderSelector
 import com.ironkey.app.ui.theme.IronColors
-import org.json.JSONArray
-import org.json.JSONObject
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun EntryEditorScreen(
     existing: VaultEntry?,
+    availableFolders: List<String> = emptyList(),
+    onCreateFolder: (String) -> Unit = {},
     scannedTotpSecret: String?,
     scannedTotpIssuer: String?,
     onClearScannedTotp: () -> Unit,
@@ -36,6 +40,7 @@ fun EntryEditorScreen(
     var title by remember { mutableStateOf(existing?.title ?: "") }
     var username by remember { mutableStateOf(existing?.username ?: "") }
     var password by remember { mutableStateOf(existing?.password ?: "") }
+    var showPassword by remember { mutableStateOf(false) }
     var url by remember { mutableStateOf(existing?.url ?: "") }
     var totpSecret by remember { mutableStateOf(existing?.totpSecret ?: "") }
     var totpIssuer by remember { mutableStateOf(existing?.totpIssuer ?: "") }
@@ -46,14 +51,23 @@ fun EntryEditorScreen(
     var cardPin by remember { mutableStateOf(existing?.cardPin ?: "") }
     var documentNumber by remember { mutableStateOf(existing?.documentNumber ?: "") }
     var notes by remember { mutableStateOf(existing?.notes ?: "") }
-    var category by remember { mutableStateOf(existing?.category ?: "Generale") }
+    var category by remember {
+        mutableStateOf(
+            existing?.category?.trim()?.ifBlank {
+                availableFolders.firstOrNull { !it.equals("Tutti", ignoreCase = true) } ?: "Generale"
+            } ?: (availableFolders.firstOrNull { !it.equals("Tutti", ignoreCase = true) } ?: "Generale")
+        )
+    }
+    var errorMsg by remember { mutableStateOf<String?>(null) }
 
-    LaunchedEffect(scannedTotpSecret) {
+    LaunchedEffect(scannedTotpSecret, scannedTotpIssuer) {
         if (!scannedTotpSecret.isNullOrBlank()) {
             totpSecret = scannedTotpSecret
-            if (!scannedTotpIssuer.isNullOrBlank()) {
+            if (!scannedTotpIssuer.isNullOrBlank() && totpIssuer.isBlank()) {
                 totpIssuer = scannedTotpIssuer
-                if (title.isBlank()) title = scannedTotpIssuer
+            }
+            if (title.isBlank() && !scannedTotpIssuer.isNullOrBlank()) {
+                title = scannedTotpIssuer
             }
             onClearScannedTotp()
         }
@@ -69,19 +83,24 @@ fun EntryEditorScreen(
                         Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Annulla")
                     }
                 },
-                title = { Text(if (existing == null) "Nuovo Elemento" else "Modifica Elemento") },
+                title = { Text(if (existing == null) "Nuova Credenziale" else "Modifica Elemento") },
                 actions = {
                     TextButton(
-                        enabled = title.isNotBlank(),
                         onClick = {
-                            val updatedHistory = buildPasswordHistory(existing, password)
-                            val entry = (existing ?: VaultEntry(title = title.trim())).copy(
+                            if (title.isBlank()) {
+                                errorMsg = "Inserisci un titolo"
+                                return@TextButton
+                            }
+                            val finalCategory = category.trim().ifBlank { "Generale" }
+                            val now = System.currentTimeMillis()
+                            val entry = VaultEntry(
+                                id = existing?.id ?: java.util.UUID.randomUUID().toString(),
                                 type = selectedType.name,
                                 title = title.trim(),
                                 username = username.trim(),
                                 password = password,
                                 url = url.trim(),
-                                totpSecret = totpSecret.trim().uppercase().replace(" ", ""),
+                                totpSecret = totpSecret.trim(),
                                 totpIssuer = totpIssuer.trim(),
                                 cardHolder = cardHolder.trim(),
                                 cardNumber = cardNumber.trim(),
@@ -90,14 +109,17 @@ fun EntryEditorScreen(
                                 cardPin = cardPin.trim(),
                                 documentNumber = documentNumber.trim(),
                                 notes = notes.trim(),
-                                category = category.trim().ifBlank { "Generale" },
-                                passwordHistoryJson = updatedHistory,
-                                updatedAt = System.currentTimeMillis()
+                                category = finalCategory,
+                                isFavorite = existing?.isFavorite ?: false,
+                                passwordHistoryJson = existing?.passwordHistoryJson ?: "[]",
+                                createdAt = existing?.createdAt ?: now,
+                                updatedAt = now,
+                                deletedAt = existing?.deletedAt
                             )
                             onSave(entry)
                         }
                     ) {
-                        Text("SALVA", fontWeight = FontWeight.Bold, color = IronColors.CyanAccent)
+                        Text("SALVA", color = IronColors.CyanAccent, fontWeight = FontWeight.Bold)
                     }
                 }
             )
@@ -121,10 +143,20 @@ fun EntryEditorScreen(
                 }
             }
 
+            CategoryFolderSelector(
+                selectedCategory = category,
+                availableFolders = availableFolders,
+                onSelectCategory = { category = it },
+                onCreateAndSelectCategory = { newFolder ->
+                    category = newFolder
+                    onCreateFolder(newFolder)
+                }
+            )
+
             OutlinedTextField(
                 value = title,
-                onValueChange = { title = it },
-                label = { Text("Titolo *") },
+                onValueChange = { title = it; errorMsg = null },
+                label = { Text("Titolo (es. Banca, Google, Amazon)") },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
             )
@@ -134,49 +166,61 @@ fun EntryEditorScreen(
                     OutlinedTextField(
                         value = username,
                         onValueChange = { username = it },
-                        label = { Text("Username / Email") },
+                        label = { Text("Username o Email") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
+
                     OutlinedTextField(
                         value = password,
                         onValueChange = { password = it },
                         label = { Text("Password") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
+                        visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
                         trailingIcon = {
-                            IconButton(onClick = {
-                                password = PasswordGenerator.generateRandom(length = 20)
-                            }) {
-                                Icon(
-                                    Icons.Rounded.AutoAwesome,
-                                    contentDescription = "Genera password",
-                                    tint = IronColors.CyanAccent
-                                )
+                            Row {
+                                IconButton(
+                                    onClick = {
+                                        password = PasswordGenerator.generate(
+                                            length = 20,
+                                            useUpper = true,
+                                            useLower = true,
+                                            useDigits = true,
+                                            useSymbols = true
+                                        )
+                                        showPassword = true
+                                    }
+                                ) {
+                                    Icon(Icons.Rounded.AutoAwesome, contentDescription = "Genera password", tint = IronColors.CyanAccent)
+                                }
+                                IconButton(onClick = { showPassword = !showPassword }) {
+                                    Icon(
+                                        if (showPassword) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                        contentDescription = "Mostra"
+                                    )
+                                }
                             }
                         }
                     )
-                    StrengthMeter(password = password)
+
                     OutlinedTextField(
                         value = url,
                         onValueChange = { url = it },
-                        label = { Text("Sito Web / Dominio (es. amazon.it)") },
+                        label = { Text("URL Sito Web / Dominio") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
+
                     OutlinedTextField(
                         value = totpSecret,
                         onValueChange = { totpSecret = it },
-                        label = { Text("Chiave 2FA TOTP (Base32) — opzionale") },
+                        label = { Text("Chiave 2FA TOTP (Base32)") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
                         trailingIcon = {
                             IconButton(onClick = onOpenQrScanner) {
-                                Icon(
-                                    Icons.Rounded.QrCodeScanner,
-                                    contentDescription = "Scansiona QR 2FA",
-                                    tint = IronColors.CyanAccent
-                                )
+                                Icon(Icons.Rounded.QrCodeScanner, contentDescription = "Scansiona QR 2FA", tint = IronColors.CyanAccent)
                             }
                         }
                     )
@@ -197,11 +241,11 @@ fun EntryEditorScreen(
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedTextField(
                             value = cardExpiry,
                             onValueChange = { cardExpiry = it },
-                            label = { Text("MM/AA") },
+                            label = { Text("Scadenza (MM/AA)") },
                             singleLine = true,
                             modifier = Modifier.weight(1f)
                         )
@@ -212,21 +256,28 @@ fun EntryEditorScreen(
                             singleLine = true,
                             modifier = Modifier.weight(1f)
                         )
+                        OutlinedTextField(
+                            value = cardPin,
+                            onValueChange = { cardPin = it },
+                            label = { Text("PIN") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
                     }
-                    OutlinedTextField(
-                        value = cardPin,
-                        onValueChange = { cardPin = it },
-                        label = { Text("PIN (opzionale)") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
                 }
 
                 EntryType.IDENTITY -> {
                     OutlinedTextField(
+                        value = cardHolder,
+                        onValueChange = { cardHolder = it },
+                        label = { Text("Nome e Cognome") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
                         value = documentNumber,
                         onValueChange = { documentNumber = it },
-                        label = { Text("Numero Documento / Codice Fiscale / IBAN") },
+                        label = { Text("Numero Documento / Codice Fiscale") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -236,38 +287,18 @@ fun EntryEditorScreen(
             }
 
             OutlinedTextField(
-                value = category,
-                onValueChange = { category = it },
-                label = { Text("Categoria / Cartella") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth()
-            )
-
-            OutlinedTextField(
                 value = notes,
                 onValueChange = { notes = it },
-                label = { Text("Note Sicure") },
+                label = { Text("Note cifrate") },
                 minLines = 3,
-                modifier = Modifier.fillMaxWidth()
+                maxLines = 6,
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(12.dp)
             )
 
-            Spacer(Modifier.height(24.dp))
+            if (errorMsg != null) {
+                Text(errorMsg!!, color = IronColors.Crimson, style = MaterialTheme.typography.bodySmall)
+            }
         }
     }
-}
-
-private fun buildPasswordHistory(existing: VaultEntry?, newPassword: String): String {
-    if (existing == null || existing.password.isBlank() || existing.password == newPassword) {
-        return existing?.passwordHistoryJson ?: "[]"
-    }
-    return runCatching {
-        val arr = JSONArray(existing.passwordHistoryJson)
-        arr.put(
-            JSONObject().apply {
-                put("password", existing.password)
-                put("changedAt", System.currentTimeMillis())
-            }
-        )
-        arr.toString()
-    }.getOrDefault(existing.passwordHistoryJson)
 }

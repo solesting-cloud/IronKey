@@ -26,6 +26,7 @@ import androidx.core.content.FileProvider
 import androidx.fragment.app.FragmentActivity
 import com.ironkey.app.data.EntryType
 import com.ironkey.app.data.VaultEntry
+import com.ironkey.app.data.VaultCategoryStore
 import com.ironkey.app.data.VaultState
 import com.ironkey.app.security.BackupManager
 import com.ironkey.app.security.CryptoEngine
@@ -107,6 +108,8 @@ private sealed class ActiveScreen {
 @Composable
 private fun IronKeyRoot(activity: FragmentActivity, app: IronKeyApp) {
     val session = app.session
+    val categoryStore = remember { VaultCategoryStore(activity) }
+    val customFolders by categoryStore.customFoldersFlow.collectAsState(initial = emptySet())
     val vaultState by session.state.collectAsState()
     val config by session.preferences.configFlow.collectAsState(initial = null)
     val scope = rememberCoroutineScope()
@@ -365,6 +368,13 @@ private fun IronKeyRoot(activity: FragmentActivity, app: IronKeyApp) {
             var scannedTotpIssuer by remember { mutableStateOf<String?>(null) }
 
             val clipboardClearSec = config?.clipboardClearSeconds ?: 30
+            val availableFolders = remember(customFolders, entries) {
+                val combined = linkedSetOf<String>()
+                for (df in VaultCategoryStore.DEFAULT_FOLDERS) combined.add(df)
+                for (cf in customFolders) if (cf.isNotBlank()) combined.add(cf.trim())
+                for (e in entries) if (e.category.isNotBlank()) combined.add(e.category.trim())
+                combined.toList()
+            }
 
             Scaffold(
                 containerColor = IronColors.Obsidian,
@@ -404,6 +414,24 @@ private fun IronKeyRoot(activity: FragmentActivity, app: IronKeyApp) {
                             when (currentTab) {
                                 MainTab.VAULT -> VaultListScreen(
                                     entries = entries,
+                                    availableFolders = availableFolders,
+                                    onCreateFolder = { folderName ->
+                                        scope.launch(Dispatchers.IO) {
+                                            categoryStore.createFolder(folderName)
+                                        }
+                                    },
+                                    onAssignEntryFolder = { entry, targetFolder ->
+                                        scope.launch(Dispatchers.IO) {
+                                            runCatching {
+                                                dao.upsert(
+                                                    entry.copy(
+                                                        category = targetFolder,
+                                                        updatedAt = System.currentTimeMillis()
+                                                    )
+                                                )
+                                            }
+                                        }
+                                    },
                                     clipboardClearSeconds = clipboardClearSec,
                                     onSelectEntry = { activeScreen = ActiveScreen.Detail(it.id) },
                                     onAddNew = {
@@ -577,6 +605,12 @@ private fun IronKeyRoot(activity: FragmentActivity, app: IronKeyApp) {
                         is ActiveScreen.Editor -> {
                             EntryEditorScreen(
                                 existing = screen.entry,
+                                availableFolders = availableFolders,
+                                onCreateFolder = { folderName ->
+                                    scope.launch(Dispatchers.IO) {
+                                        categoryStore.createFolder(folderName)
+                                    }
+                                },
                                 scannedTotpSecret = scannedTotpSecret,
                                 scannedTotpIssuer = scannedTotpIssuer,
                                 onClearScannedTotp = {
