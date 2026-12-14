@@ -65,8 +65,7 @@ fun AuthenticatorScreen(
             if (totpEntries.isEmpty()) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Text(
-                        "Nessun codice 2FA configurato.
-Tocca l'icona QR per scansionarne uno.",
+                        "Nessun codice 2FA configurato.\nTocca l'icona QR per scansionarne uno.",
                         style = MaterialTheme.typography.bodySmall
                     )
                 }
