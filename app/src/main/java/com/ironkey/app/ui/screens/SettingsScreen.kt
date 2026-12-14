@@ -40,7 +40,7 @@ fun SettingsScreen(
     onExportDriveFile: (CharArray) -> Unit,
     onQuickSyncLinkedDrive: (CharArray) -> Unit,
     onImportDriveFile: (CharArray) -> Unit,
-    onImportCsv: () -> Unit,
+    onImportExcelOrCsv: () -> Unit,
     onRestoreTrash: (String) -> Unit,
     onEmptyTrash: () -> Unit,
     onShowMessage: (String) -> Unit
@@ -148,14 +148,34 @@ fun SettingsScreen(
                         Text("Importa .ironkey")
                     }
                 }
+            }
+        }
 
-                TextButton(onClick = onImportCsv) {
-                    Text("Importa CSV da Chrome / Bitwarden", color = IronColors.Steel)
+        // 2. IMPORTAZIONE DA EXCEL (.xlsx / .csv)
+        IronCard(modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Rounded.TableChart, contentDescription = null, tint = IronColors.Emerald)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Importa da Excel (.xlsx / .csv)", style = MaterialTheme.typography.titleMedium)
+                }
+                Text(
+                    "Importa in blocco le password annotate su Excel. Colonne consigliate: Titolo | Username | Password | Sito | Categoria | Note (funziona anche con Chrome/Bitwarden CSV).",
+                    style = MaterialTheme.typography.bodySmall
+                )
+                OutlinedButton(
+                    onClick = onImportExcelOrCsv,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(10.dp)
+                ) {
+                    Icon(Icons.Rounded.UploadFile, contentDescription = null, tint = IronColors.Emerald)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Seleziona File Excel (.xlsx / .csv)", color = IronColors.Emerald)
                 }
             }
         }
 
-        // 2. AUTOFILL DI SISTEMA
+        // 3. AUTOFILL DI SISTEMA
         IronCard(modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Android Autofill Service", style = MaterialTheme.typography.titleMedium)
@@ -178,7 +198,7 @@ fun SettingsScreen(
             }
         }
 
-        // 3. SICUREZZA & BIOMETRIA
+        // 4. SICUREZZA & BIOMETRIA
         IronCard(modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text("Sicurezza", style = MaterialTheme.typography.titleMedium)
