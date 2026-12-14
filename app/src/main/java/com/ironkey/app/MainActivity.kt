@@ -7,15 +7,16 @@ import android.view.WindowManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
 import androidx.fragment.app.FragmentActivity
 import com.ironkey.app.data.EntryType
 import com.ironkey.app.data.VaultEntry
@@ -113,15 +114,13 @@ private fun IronKeyRoot(activity: FragmentActivity, app: IronKeyApp) {
             var editingEntryBuffer by remember { mutableStateOf<VaultEntry?>(null) }
             var scannedTotpSecret by remember { mutableStateOf<String?>(null) }
             var scannedTotpIssuer by remember { mutableStateOf<String?>(null) }
-
-            var pendingCryptoPassword by remember { mutableStateOf<CharArray?>(null) }
+            var busyMessage by remember { mutableStateOf<String?>(null) }
 
             // SAF Export to Google Drive / Local Storage
             val exportLauncher = rememberLauncherForActivityResult(
-                ActivityResultContracts.CreateDocument("application/json")
+                ActivityResultContracts.CreateDocument("application/octet-stream")
             ) { uri: Uri? ->
-                val pw = pendingCryptoPassword
-                pendingCryptoPassword = null
+                val pw = session.consumeSafPassword()
                 if (uri != null && pw != null) {
                     runCatching {
                         activity.contentResolver.takePersistableUriPermission(
@@ -129,17 +128,22 @@ private fun IronKeyRoot(activity: FragmentActivity, app: IronKeyApp) {
                             Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
                         )
                     }
+                    busyMessage = "Cifratura e salvataggio su Drive..."
                     scope.launch {
                         val res = withContext(Dispatchers.IO) {
-                            val all = dao.getAllActiveEntries()
+                            val activeDao = session.dao() ?: error("Vault bloccato")
+                            val all = activeDao.getAllActiveEntries()
                             BackupManager.exportToUri(activity, uri, all, pw)
                         }
                         CryptoEngine.wipe(pw)
+                        busyMessage = null
                         res.onSuccess { count ->
                             session.preferences.setLinkedSyncUri(uri.toString())
                             session.preferences.updateLastSyncTimestamp()
                             showMsg("Esportati $count elementi cifrati (.ironkey)")
-                        }.onFailure { showMsg("Errore export: ${it.message}") }
+                        }.onFailure {
+                            showMsg("Errore export: ${it.message ?: "impossibile scrivere il file"}")
+                        }
                     }
                 } else {
                     CryptoEngine.wipe(pw)
@@ -150,18 +154,24 @@ private fun IronKeyRoot(activity: FragmentActivity, app: IronKeyApp) {
             val importLauncher = rememberLauncherForActivityResult(
                 ActivityResultContracts.OpenDocument()
             ) { uri: Uri? ->
-                val pw = pendingCryptoPassword
-                pendingCryptoPassword = null
+                val pw = session.consumeSafPassword()
                 if (uri != null && pw != null) {
+                    busyMessage = "Decifratura backup .ironkey..."
                     scope.launch {
                         val res = withContext(Dispatchers.IO) {
                             BackupManager.importFromUri(activity, uri, pw)
                         }
                         CryptoEngine.wipe(pw)
                         res.onSuccess { imported ->
-                            withContext(Dispatchers.IO) { dao.upsertAll(imported) }
+                            withContext(Dispatchers.IO) {
+                                session.dao()?.upsertAll(imported)
+                            }
+                            busyMessage = null
                             showMsg("Importati ${imported.size} elementi nel vault")
-                        }.onFailure { showMsg("Errore import (password errata?): ${it.message}") }
+                        }.onFailure {
+                            busyMessage = null
+                            showMsg("Errore import (password errata?): ${it.message}")
+                        }
                     }
                 } else {
                     CryptoEngine.wipe(pw)
@@ -173,14 +183,21 @@ private fun IronKeyRoot(activity: FragmentActivity, app: IronKeyApp) {
                 ActivityResultContracts.OpenDocument()
             ) { uri: Uri? ->
                 if (uri != null) {
+                    busyMessage = "Importazione CSV..."
                     scope.launch {
                         val res = withContext(Dispatchers.IO) {
                             BackupManager.importCsvFromUri(activity, uri)
                         }
                         res.onSuccess { imported ->
-                            withContext(Dispatchers.IO) { dao.upsertAll(imported) }
+                            withContext(Dispatchers.IO) {
+                                session.dao()?.upsertAll(imported)
+                            }
+                            busyMessage = null
                             showMsg("Importati ${imported.size} login da CSV. Ricorda di eliminare il file CSV in chiaro!")
-                        }.onFailure { showMsg("Errore CSV: ${it.message}") }
+                        }.onFailure {
+                            busyMessage = null
+                            showMsg("Errore CSV: ${it.message}")
+                        }
                     }
                 }
             }
@@ -219,7 +236,7 @@ private fun IronKeyRoot(activity: FragmentActivity, app: IronKeyApp) {
                     }
                 }
             ) { padding ->
-                Box(modifier = Modifier.padding(padding)) {
+                Box(modifier = Modifier.fillMaxSize().padding(padding)) {
                     when (val screen = activeScreen) {
                         is ActiveScreen.Tabs -> {
                             when (currentTab) {
@@ -259,21 +276,24 @@ private fun IronKeyRoot(activity: FragmentActivity, app: IronKeyApp) {
                                     session = session,
                                     trashEntries = trashEntries,
                                     onExportDriveFile = { pw ->
-                                        pendingCryptoPassword = pw
+                                        session.prepareSafOperation(pw)
                                         exportLauncher.launch("ironkey_vault.ironkey")
                                     },
                                     onQuickSyncLinkedDrive = { pw ->
                                         val linked = config?.linkedSyncUri
                                         if (linked.isNullOrBlank()) {
-                                            pendingCryptoPassword = pw
+                                            session.prepareSafOperation(pw)
                                             exportLauncher.launch("ironkey_vault.ironkey")
                                         } else {
+                                            busyMessage = "Aggiornamento file su Drive..."
                                             scope.launch {
                                                 val res = withContext(Dispatchers.IO) {
-                                                    val all = dao.getAllActiveEntries()
+                                                    val activeDao = session.dao() ?: error("Vault bloccato")
+                                                    val all = activeDao.getAllActiveEntries()
                                                     BackupManager.exportToUri(activity, Uri.parse(linked), all, pw)
                                                 }
                                                 CryptoEngine.wipe(pw)
+                                                busyMessage = null
                                                 res.onSuccess { count ->
                                                     session.preferences.updateLastSyncTimestamp()
                                                     showMsg("File collegato aggiornato ($count elementi)")
@@ -284,10 +304,11 @@ private fun IronKeyRoot(activity: FragmentActivity, app: IronKeyApp) {
                                         }
                                     },
                                     onImportDriveFile = { pw ->
-                                        pendingCryptoPassword = pw
+                                        session.prepareSafOperation(pw)
                                         importLauncher.launch(arrayOf("*/*"))
                                     },
                                     onImportCsv = {
+                                        session.suppressNextAutoLockOnce()
                                         csvLauncher.launch(arrayOf("text/*", "text/csv", "*/*"))
                                     },
                                     onRestoreTrash = { id ->
@@ -381,6 +402,25 @@ private fun IronKeyRoot(activity: FragmentActivity, app: IronKeyApp) {
                                     }
                                 }
                             )
+                        }
+                    }
+
+                    if (busyMessage != null) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(Color.Black.copy(alpha = 0.72f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                CircularProgressIndicator(color = IronColors.CyanAccent)
+                                Spacer(Modifier.height(14.dp))
+                                Text(
+                                    text = busyMessage!!,
+                                    color = IronColors.Ivory,
+                                    style = MaterialTheme.typography.titleMedium
+                                )
+                            }
                         }
                     }
                 }
