@@ -12,6 +12,7 @@ import android.provider.MediaStore
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -59,6 +60,7 @@ data class PickableFileItem(
 @Composable
 fun BuiltInFilePickerDialog(
     mode: PickerFilterMode,
+    onBeforeExternalPicker: () -> Unit,
     onFileSelected: (Uri) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -74,6 +76,7 @@ fun BuiltInFilePickerDialog(
     var currentDir by remember { mutableStateOf<File?>(defaultDir) }
     var showAllFiles by remember { mutableStateOf(false) }
     var refreshTrigger by remember { mutableIntStateOf(0) }
+    var externalPickerError by remember { mutableStateOf<String?>(null) }
 
     var hasAllFilesAccess by remember {
         mutableStateOf(checkStoragePermission(context))
@@ -84,6 +87,42 @@ fun BuiltInFilePickerDialog(
     ) { granted ->
         hasAllFilesAccess = granted || checkStoragePermission(context)
         refreshTrigger++
+    }
+
+    // External chooser launcher (Google Drive app, OEM File Managers, etc.)
+    val externalPickerLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        val uri = result.data?.data
+        if (uri != null) {
+            onFileSelected(uri)
+        }
+    }
+
+    fun launchGoogleDriveOrExternalApp() {
+        externalPickerError = null
+        onBeforeExternalPicker()
+
+        val getContentIntent = Intent(Intent.ACTION_GET_CONTENT).apply {
+            type = "*/*"
+            addCategory(Intent.CATEGORY_OPENABLE)
+        }
+        val openDocIntent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            type = "*/*"
+            addCategory(Intent.CATEGORY_OPENABLE)
+        }
+
+        val chooser = Intent.createChooser(getContentIntent, mode.title).apply {
+            putExtra(Intent.EXTRA_INITIAL_INTENTS, arrayOf(openDocIntent))
+        }
+
+        val launched = runCatching {
+            externalPickerLauncher.launch(chooser)
+        }.isSuccess
+
+        if (!launched) {
+            externalPickerError = "Nessuna app esterna (es. Google Drive) disponibile per la selezione."
+        }
     }
 
     DisposableEffect(lifecycleOwner) {
@@ -118,7 +157,7 @@ fun BuiltInFilePickerDialog(
                 Text(mode.title, style = MaterialTheme.typography.titleMedium)
                 Text(
                     text = currentDir?.absolutePath?.removePrefix("/storage/emulated/0")
-                        ?.ifEmpty { "/Memoria Interna" } ?: "MediaStore / Download",
+                        ?.ifEmpty { "/Memoria Interna" } ?: "Memoria / Download",
                     style = MaterialTheme.typography.bodySmall,
                     color = IronColors.CyanAccent,
                     maxLines = 1,
@@ -130,10 +169,34 @@ fun BuiltInFilePickerDialog(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 240.dp, max = 420.dp),
+                    .heightIn(min = 260.dp, max = 440.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                // Quick folder shortcuts: Download | Documents | Memoria
+                // Direct button to pick from Google Drive or external file apps
+                OutlinedButton(
+                    onClick = { launchGoogleDriveOrExternalApp() },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.dp, IronColors.CyanAccent)
+                ) {
+                    Icon(Icons.Rounded.CloudDownload, contentDescription = null, tint = IronColors.CyanAccent)
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = "Sfoglia su Google Drive / Altre App",
+                        color = IronColors.CyanAccent,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+
+                if (externalPickerError != null) {
+                    Text(
+                        text = externalPickerError!!,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = IronColors.Crimson
+                    )
+                }
+
+                // Quick local folder shortcuts: Download | Documenti | Radice
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     FilterChip(
                         selected = currentDir?.name.equals("Download", ignoreCase = true),
@@ -156,16 +219,15 @@ fun BuiltInFilePickerDialog(
                     )
                 }
 
-                // Banner if Android 11+ All-Files-Access is not yet granted
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && !hasAllFilesAccess) {
                     Surface(
                         color = IronColors.CyanDim,
                         shape = RoundedCornerShape(10.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Text(
-                                "Per vedere i file Excel/HTML copiati dal PC o da Drive in qualsiasi cartella, attiva 'Accesso a tutti i file' per IronKey:",
+                                "Per leggere file locali copiati dal PC in qualsiasi cartella, attiva 'Accesso a tutti i file':",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = IronColors.Ivory
                             )
@@ -226,7 +288,7 @@ fun BuiltInFilePickerDialog(
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            text = "Nessun file compatibile trovato in questa cartella.\nCopia il file in Download o tocca 'Mostra tutti i file'.",
+                            text = "Nessun file locale trovato qui.\nUsa 'Sfoglia su Google Drive / Altre App' in alto oppure copia il file in Download.",
                             style = MaterialTheme.typography.bodySmall,
                             color = IronColors.Steel
                         )
@@ -308,7 +370,6 @@ private fun loadPickableItems(
     val seenNames = HashSet<String>()
     val dateFmt = SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.ITALY)
 
-    // 1. Direct filesystem listing (works for folders + all files when All-Files-Access is active)
     if (dir != null && dir.exists() && dir.canRead()) {
         val children = dir.listFiles() ?: emptyArray()
         val folders = children.filter { it.isDirectory && !it.name.startsWith(".") }
@@ -344,7 +405,6 @@ private fun loadPickableItems(
         }
     }
 
-    // 2. MediaStore Downloads & Files fallback (finds files even before All-Files-Access is granted)
     if (dir == null || dir.name.equals("Download", ignoreCase = true)) {
         val urisToQuery = listOf(
             MediaStore.Downloads.EXTERNAL_CONTENT_URI,

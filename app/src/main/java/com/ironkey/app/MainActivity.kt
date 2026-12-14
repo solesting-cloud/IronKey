@@ -590,6 +590,9 @@ private fun IronKeyRoot(activity: FragmentActivity, app: IronKeyApp) {
                     if (activePicker != null) {
                         BuiltInFilePickerDialog(
                             mode = activePicker,
+                            onBeforeExternalPicker = {
+                                session.suppressNextAutoLockOnce()
+                            },
                             onFileSelected = { selectedUri ->
                                 builtInPickerMode = null
                                 if (activePicker == PickerFilterMode.BACKUP) {
