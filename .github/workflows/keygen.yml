@@ -1,0 +1,20 @@
+name: Genera Chiave IronKey
+on:
+  workflow_dispatch:
+jobs:
+  keygen:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - name: Crea Keystore IronKey
+        run: |
+          keytool -genkey -v -keystore ironkey.keystore -keyalg RSA -keysize 2048 -validity 10000 -alias ironkey -storepass IronKey2026 -keypass IronKey2026 -dname "CN=IronKey, O=Personal, C=IT"
+          base64 -w 0 ironkey.keystore > ironkey_base64.txt
+      - name: Carica Keystore Base64
+        uses: actions/upload-artifact@v4
+        with:
+          name: Chiave-Fissa-IronKey
+          path: ironkey_base64.txt
