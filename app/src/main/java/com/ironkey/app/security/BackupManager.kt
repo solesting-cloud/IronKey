@@ -433,7 +433,7 @@ function copyById(id) {
 </html>"""
 
         return html.toByteArray(Charsets.UTF_8)
-
+}
     fun exportToCacheFile(
         context: Context,
         entries: List<VaultEntry>,
