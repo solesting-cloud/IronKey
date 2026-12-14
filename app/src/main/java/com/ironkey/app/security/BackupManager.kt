@@ -295,7 +295,7 @@ object BackupManager {
             val nonBlankRows = rows.filter { r -> r.any { it.isNotBlank() } }
             val sample = nonBlankRows.firstOrNull()?.take(4)?.joinToString(" | ") ?: "nessuna riga"
             error(
-                "Formato rilevato: $detectedFormat (${nonBlankRows.size} righe lette, prima riga: "$sample"), " +
+"Formato rilevato: $detectedFormat (${nonBlankRows.size} righe lette, prima riga: '$sample'), " +
                     "ma nessuna credenziale valida estratta. Assicurati di avere almeno 2 colonne (es. Servizio e Password)."
             )
         }
