@@ -165,7 +165,7 @@ fun LockScreen(
                     visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(
                         keyboardType = KeyboardType.Password,
-                        autoCorrectEnabled = false,
+                        autoCorrect = false,
                         imeAction = ImeAction.Done
                     ),
                     keyboardActions = KeyboardActions(onDone = { attemptMasterUnlock() }),
