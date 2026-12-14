@@ -178,25 +178,29 @@ private fun IronKeyRoot(activity: FragmentActivity, app: IronKeyApp) {
                 }
             }
 
-            // SAF Import CSV
-            val csvLauncher = rememberLauncherForActivityResult(
+            // SAF Import Excel (.xlsx) or CSV (.csv)
+            val excelLauncher = rememberLauncherForActivityResult(
                 ActivityResultContracts.OpenDocument()
             ) { uri: Uri? ->
                 if (uri != null) {
-                    busyMessage = "Importazione CSV..."
+                    busyMessage = "Lettura foglio Excel / CSV..."
                     scope.launch {
                         val res = withContext(Dispatchers.IO) {
-                            BackupManager.importCsvFromUri(activity, uri)
+                            BackupManager.importSpreadsheetFromUri(activity, uri)
                         }
                         res.onSuccess { imported ->
                             withContext(Dispatchers.IO) {
                                 session.dao()?.upsertAll(imported)
                             }
                             busyMessage = null
-                            showMsg("Importati ${imported.size} login da CSV. Ricorda di eliminare il file CSV in chiaro!")
+                            if (imported.isEmpty()) {
+                                showMsg("Nessuna password trovata nel foglio selezionato")
+                            } else {
+                                showMsg("Importate ${imported.size} password! Ricorda di eliminare il file Excel non cifrato.")
+                            }
                         }.onFailure {
                             busyMessage = null
-                            showMsg("Errore CSV: ${it.message}")
+                            showMsg("Errore importazione: ${it.message}")
                         }
                     }
                 }
@@ -307,9 +311,9 @@ private fun IronKeyRoot(activity: FragmentActivity, app: IronKeyApp) {
                                         session.prepareSafOperation(pw)
                                         importLauncher.launch(arrayOf("*/*"))
                                     },
-                                    onImportCsv = {
+                                    onImportExcelOrCsv = {
                                         session.suppressNextAutoLockOnce()
-                                        csvLauncher.launch(arrayOf("text/*", "text/csv", "*/*"))
+                                        excelLauncher.launch(arrayOf("*/*"))
                                     },
                                     onRestoreTrash = { id ->
                                         scope.launch(Dispatchers.IO) { dao.restoreFromTrash(id) }
