@@ -206,7 +206,7 @@ private fun IronKeyRoot(activity: FragmentActivity, app: IronKeyApp) {
                 }
             }
 
-            // SAF Import Excel (.xlsx / .xls / .csv / Google Sheets)
+            // SAF Import Excel (.xlsx / .xls / .ods / .csv / Google Sheets)
             val excelLauncher = rememberLauncherForActivityResult(
                 ActivityResultContracts.OpenDocument()
             ) { uri: Uri? ->
@@ -218,23 +218,15 @@ private fun IronKeyRoot(activity: FragmentActivity, app: IronKeyApp) {
                                 BackupManager.importSpreadsheetFromUri(activity, uri)
                             }
                             res.onSuccess { imported ->
-                                if (imported.isEmpty()) {
-                                    busyMessage = null
-                                    showDialog(
-                                        "Nessuna Password Trovata",
-                                        "Il foglio selezionato non contiene righe valide. Assicurati che i dati siano nel foglio con colonne Titolo, Username, Password."
-                                    )
-                                } else {
-                                    withContext(Dispatchers.IO) {
-                                        val activeDao = session.dao() ?: error("Vault bloccato")
-                                        activeDao.upsertAll(imported)
-                                    }
-                                    busyMessage = null
-                                    showDialog(
-                                        "Importazione Excel Completata",
-                                        "Importate ${imported.size} password nel vault (categoria Excel).\n\nPer sicurezza, elimina il vecchio file Excel non cifrato dal telefono o da Drive."
-                                    )
+                                withContext(Dispatchers.IO) {
+                                    val activeDao = session.dao() ?: error("Vault bloccato")
+                                    activeDao.upsertAll(imported)
                                 }
+                                busyMessage = null
+                                showDialog(
+                                    "Importazione Excel Completata",
+                                    "Importate ${imported.size} password nel vault (categoria Excel).\n\nPer sicurezza, elimina il vecchio file Excel non cifrato dal telefono o da Drive."
+                                )
                             }.onFailure { err ->
                                 busyMessage = null
                                 showDialog(

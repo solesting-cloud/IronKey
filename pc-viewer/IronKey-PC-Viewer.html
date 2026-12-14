@@ -57,6 +57,7 @@
   button {
     background: var(--cyan); color: var(--obsidian); border: none; border-radius: 10px;
     padding: 12px 18px; font-weight: 700; cursor: pointer; font-size: 14px;
+    white-space: nowrap;
   }
   button.secondary {
     background: var(--slate); color: var(--ivory); border: 1px solid var(--border);
@@ -68,7 +69,7 @@
     background: var(--carbon); border: 1px solid var(--border);
     border-radius: 14px; padding: 16px; margin-bottom: 12px;
   }
-  .entry-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
+  .entry-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; gap: 8px; }
   .tag {
     font-size: 11px; padding: 3px 8px; border-radius: 6px;
     background: var(--cyan-dim); color: var(--cyan); font-weight: 600;
@@ -81,7 +82,7 @@
   .field-val { font-size: 14px; word-break: break-all; }
   .totp-box {
     background: var(--slate); border: 1px solid var(--cyan); border-radius: 10px;
-    padding: 8px 12px; display: inline-flex; align-items: center; gap: 12px; margin-top: 6px;
+    padding: 8px 12px; display: inline-flex; align-items: center; gap: 12px; margin-bottom: 8px;
   }
   .totp-code { font-size: 20px; font-weight: 800; color: var(--cyan); letter-spacing: 2px; }
   .error { color: var(--crimson); font-size: 13px; margin-top: 10px; }
@@ -100,7 +101,7 @@
       <div class="badge">IK</div>
       <div>
         <h1>IRONKEY PC VIEWER</h1>
-        <div class="sub">100% Offline · Web Crypto AES-256-GCM + PBKDF2-SHA256</div>
+        <div class="sub" id="headerSub">100% Offline · Web Crypto AES-256-GCM + PBKDF2-SHA256</div>
       </div>
     </div>
     <button id="lockBtn" class="danger hidden" onclick="lockVault()">Blocca Vault</button>
@@ -108,13 +109,14 @@
 
   <div id="unlockPanel" class="card">
     <div id="dropzone" class="dropzone" onclick="document.getElementById('fileInput').click()">
-      <div style="font-size:16px;font-weight:600;margin-bottom:6px;">Trascina qui il file <span class="mono">.ironkey</span> da Google Drive</div>
+      <div style="font-size:16px;font-weight:600;margin-bottom:6px;">Trascina qui il file <span class="mono">ironkey_vault.ironkey</span> da Google Drive</div>
       <div class="sub" id="fileStatus">oppure clicca per selezionarlo dal PC</div>
       <input type="file" id="fileInput" class="hidden" accept=".ironkey,.json,*/*" />
     </div>
     <div class="row" style="margin-top:18px;">
-      <input type="password" id="masterPw" placeholder="Inserisci la password del file .ironkey" />
-      <button onclick="decryptVault()">SBLOCCA</button>
+      <input type="password" id="masterPw" class="mono" placeholder="Inserisci la password del file .ironkey" />
+      <button type="button" class="secondary" id="togglePwBtn" onclick="toggleMainPw()">Mostra</button>
+      <button type="button" onclick="decryptVault()">SBLOCCA</button>
     </div>
     <div id="errorBox" class="error"></div>
   </div>
@@ -147,6 +149,18 @@ fi.addEventListener('change', e => {
 document.getElementById('masterPw').addEventListener('keydown', e => {
   if (e.key === 'Enter') decryptVault();
 });
+
+function toggleMainPw() {
+  const inp = document.getElementById('masterPw');
+  const btn = document.getElementById('togglePwBtn');
+  if (inp.type === 'password') {
+    inp.type = 'text';
+    btn.textContent = 'Nascondi';
+  } else {
+    inp.type = 'password';
+    btn.textContent = 'Mostra';
+  }
+}
 
 function loadFile(file) {
   const reader = new FileReader();
@@ -182,7 +196,7 @@ async function decryptVault() {
     const salt = b64ToBytes(rawContainer.salt);
     const iv = b64ToBytes(rawContainer.iv);
     const ciphertext = b64ToBytes(rawContainer.ciphertext);
-    const iterations = rawContainer.iterations || 600000;
+    const iterations = rawContainer.iterations || 310000;
 
     const baseKey = await crypto.subtle.importKey(
       'raw', new TextEncoder().encode(pw), 'PBKDF2', false, ['deriveKey']
@@ -202,6 +216,7 @@ async function decryptVault() {
     document.getElementById('unlockPanel').classList.add('hidden');
     document.getElementById('vaultPanel').classList.remove('hidden');
     document.getElementById('lockBtn').classList.remove('hidden');
+    document.getElementById('headerSub').textContent = decryptedEntries.length + ' elementi sbloccati · 100% Offline';
     renderEntries();
     startTotpLoop();
   } catch (e) {
@@ -216,6 +231,7 @@ function lockVault() {
   document.getElementById('vaultPanel').classList.add('hidden');
   document.getElementById('lockBtn').classList.add('hidden');
   document.getElementById('unlockPanel').classList.remove('hidden');
+  document.getElementById('headerSub').textContent = '100% Offline · Web Crypto AES-256-GCM + PBKDF2-SHA256';
 }
 
 function copyText(val) {
@@ -322,7 +338,10 @@ function renderEntries() {
       <div class="entry">
         <div class="entry-head">
           <div style="font-size:17px;font-weight:700;">${esc(e.title)}</div>
-          <span class="tag">${esc(e.type || 'LOGIN')}</span>
+          <div style="display:flex;gap:6px;">
+            ${e.category ? `<span class="tag">${esc(e.category)}</span>` : ''}
+            <span class="tag">${esc(e.type || 'LOGIN')}</span>
+          </div>
         </div>
         ${totpHtml}
         ${rowsHtml}

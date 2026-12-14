@@ -15,8 +15,10 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
@@ -50,8 +52,40 @@ fun SettingsScreen(
 
     var passwordDialogMode by remember { mutableStateOf<String?>(null) } // "DRIVE", "LOCAL", "IMPORT"
     var dialogPassword by remember { mutableStateOf("") }
+    var showDialogPassword by remember { mutableStateOf(true) }
+    var cachedDefaultMasterPw by remember { mutableStateOf("") }
     var showChangeMasterDialog by remember { mutableStateOf(false) }
     var showTrashDialog by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) {
+        cachedDefaultMasterPw = withContext(Dispatchers.Default) {
+            session.getUnlockedMasterPassword()
+        }
+    }
+
+    fun openExportDialog(mode: String) {
+        scope.launch {
+            val defaultPw = withContext(Dispatchers.Default) {
+                session.getUnlockedMasterPassword()
+            }
+            cachedDefaultMasterPw = defaultPw
+            dialogPassword = defaultPw
+            showDialogPassword = true // Visible by default so user sees the password used for PC opening
+            passwordDialogMode = mode
+        }
+    }
+
+    fun openImportIronKeyDialog() {
+        scope.launch {
+            val defaultPw = withContext(Dispatchers.Default) {
+                session.getUnlockedMasterPassword()
+            }
+            cachedDefaultMasterPw = defaultPw
+            dialogPassword = defaultPw
+            showDialogPassword = false
+            passwordDialogMode = "IMPORT"
+        }
+    }
 
     val biometricAvailable = remember {
         BiometricManager.from(activity)
@@ -106,7 +140,7 @@ fun SettingsScreen(
                     Text("Google Drive & File PC (.ironkey)", style = MaterialTheme.typography.titleMedium)
                 }
                 Text(
-                    "Crea il file cifrato AES-256-GCM e invialo a Google Drive tramite 'Salva su Drive' (zero permessi Internet nell'app). Sul PC aprilo con IronKey-PC-Viewer.html.",
+                    "Crea il file cifrato AES-256-GCM e invialo a Google Drive tramite 'Salva su Drive'. Sul PC aprilo offline con IronKey-PC-Viewer.html usando la stessa password.",
                     style = MaterialTheme.typography.bodySmall
                 )
 
@@ -121,7 +155,7 @@ fun SettingsScreen(
                 }
 
                 Button(
-                    onClick = { passwordDialogMode = "DRIVE"; dialogPassword = "" },
+                    onClick = { openExportDialog("DRIVE") },
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(10.dp)
                 ) {
@@ -132,14 +166,14 @@ fun SettingsScreen(
 
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(
-                        onClick = { passwordDialogMode = "LOCAL"; dialogPassword = "" },
+                        onClick = { openExportDialog("LOCAL") },
                         modifier = Modifier.weight(1f),
                         shape = RoundedCornerShape(10.dp)
                     ) {
                         Text("Salva su Telefono")
                     }
                     OutlinedButton(
-                        onClick = { passwordDialogMode = "IMPORT"; dialogPassword = "" },
+                        onClick = { openImportIronKeyDialog() },
                         modifier = Modifier.weight(1f),
                         shape = RoundedCornerShape(10.dp)
                     ) {
@@ -149,7 +183,7 @@ fun SettingsScreen(
             }
         }
 
-        // 2. IMPORTAZIONE DA EXCEL (.xlsx / .xls / .csv / Google Sheets)
+        // 2. IMPORTAZIONE DA EXCEL (.xlsx / .xls / .ods / .csv / Google Sheets)
         IronCard(modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -158,7 +192,7 @@ fun SettingsScreen(
                     Text("Importa da Excel (.xlsx / .xls / .csv)", style = MaterialTheme.typography.titleMedium)
                 }
                 Text(
-                    "Importa in blocco le password annotate su Excel o Fogli Google. Colonne consigliate: Titolo | Username | Password | Sito | Categoria | Note.",
+                    "Importa in blocco le password annotate su Excel, LibreOffice o Fogli Google. Colonne consigliate: Titolo | Username | Password | Sito | Categoria | Note.",
                     style = MaterialTheme.typography.bodySmall
                 )
                 OutlinedButton(
@@ -272,30 +306,53 @@ fun SettingsScreen(
     }
 
     if (passwordDialogMode != null) {
+        val isImport = passwordDialogMode == "IMPORT"
         AlertDialog(
-            onDismissRequest = { passwordDialogMode = null },
+            onDismissRequest = {
+                passwordDialogMode = null
+                dialogPassword = ""
+            },
             title = {
                 Text(
-                    when (passwordDialogMode) {
-                        "IMPORT" -> "Password del Backup .ironkey"
-                        else -> "Password di cifratura .ironkey"
-                    }
+                    if (isImport) "Password del Backup .ironkey"
+                    else "Password di apertura file .ironkey"
                 )
             },
             text = {
-                Column {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        "Inserisci la Master Password (o una password dedicata) per cifrare/decifrare il file .ironkey.",
+                        if (isImport) {
+                            "Inserisci la password usata per cifrare il file .ironkey (di default è la Master Password di IronKey)."
+                        } else {
+                            "Questa è la password che userai sul PC (con IronKey-PC-Viewer.html) per riaprire il file. Di default è precompilata con la Master Password di IronKey, ma puoi modificarla."
+                        },
                         style = MaterialTheme.typography.bodySmall
                     )
-                    Spacer(Modifier.height(10.dp))
                     OutlinedTextField(
                         value = dialogPassword,
                         onValueChange = { dialogPassword = it },
-                        label = { Text("Password file") },
+                        label = { Text("Password file .ironkey") },
                         singleLine = true,
-                        visualTransformation = PasswordVisualTransformation()
+                        textStyle = LocalTextStyle.current.copy(fontFamily = FontFamily.Monospace),
+                        visualTransformation = if (showDialogPassword) VisualTransformation.None else PasswordVisualTransformation(),
+                        trailingIcon = {
+                            IconButton(onClick = { showDialogPassword = !showDialogPassword }) {
+                                Icon(
+                                    imageVector = if (showDialogPassword) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                    contentDescription = if (showDialogPassword) "Nascondi" else "Mostra",
+                                    tint = IronColors.CyanAccent
+                                )
+                            }
+                        }
                     )
+                    if (cachedDefaultMasterPw.isNotEmpty() && dialogPassword != cachedDefaultMasterPw) {
+                        TextButton(
+                            onClick = { dialogPassword = cachedDefaultMasterPw },
+                            contentPadding = PaddingValues(0.dp)
+                        ) {
+                            Text("Ripristina Master Password di IronKey", color = IronColors.CyanAccent)
+                        }
+                    }
                 }
             },
             confirmButton = {
@@ -312,10 +369,13 @@ fun SettingsScreen(
                             "IMPORT" -> onImportIronKeyFile(chars)
                         }
                     }
-                ) { Text("CONFERMA", color = IronColors.CyanAccent) }
+                ) { Text("CONFERMA", color = IronColors.CyanAccent, fontWeight = FontWeight.Bold) }
             },
             dismissButton = {
-                TextButton(onClick = { passwordDialogMode = null }) { Text("Annulla") }
+                TextButton(onClick = {
+                    passwordDialogMode = null
+                    dialogPassword = ""
+                }) { Text("Annulla") }
             }
         )
     }
@@ -357,6 +417,7 @@ fun SettingsScreen(
                             session.changeMasterPassword(oldPw.toCharArray(), newPw.toCharArray())
                         }
                         res.onSuccess {
+                            cachedDefaultMasterPw = newPw
                             showChangeMasterDialog = false
                             onShowMessage("Master Password aggiornata")
                         }.onFailure { err = it.message }

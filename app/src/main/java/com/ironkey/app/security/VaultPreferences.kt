@@ -20,6 +20,8 @@ data class VaultSecurityConfig(
     val masterSaltB64: String? = null,
     val masterWrappedDekB64: String? = null,
     val masterWrappedIvB64: String? = null,
+    val dekWrappedMasterB64: String? = null,
+    val dekWrappedMasterIvB64: String? = null,
     val biometricEnabled: Boolean = false,
     val biometricWrappedDekB64: String? = null,
     val biometricWrappedIvB64: String? = null,
@@ -37,6 +39,8 @@ class VaultPreferences(private val context: Context) {
         val MASTER_SALT = stringPreferencesKey("master_salt")
         val MASTER_WRAPPED_DEK = stringPreferencesKey("master_wrapped_dek")
         val MASTER_WRAPPED_IV = stringPreferencesKey("master_wrapped_iv")
+        val DEK_WRAPPED_MASTER = stringPreferencesKey("dek_wrapped_master")
+        val DEK_WRAPPED_MASTER_IV = stringPreferencesKey("dek_wrapped_master_iv")
         val BIOMETRIC_ENABLED = booleanPreferencesKey("biometric_enabled")
         val BIOMETRIC_WRAPPED_DEK = stringPreferencesKey("biometric_wrapped_dek")
         val BIOMETRIC_WRAPPED_IV = stringPreferencesKey("biometric_wrapped_iv")
@@ -53,6 +57,8 @@ class VaultPreferences(private val context: Context) {
             masterSaltB64 = prefs[Keys.MASTER_SALT],
             masterWrappedDekB64 = prefs[Keys.MASTER_WRAPPED_DEK],
             masterWrappedIvB64 = prefs[Keys.MASTER_WRAPPED_IV],
+            dekWrappedMasterB64 = prefs[Keys.DEK_WRAPPED_MASTER],
+            dekWrappedMasterIvB64 = prefs[Keys.DEK_WRAPPED_MASTER_IV],
             biometricEnabled = prefs[Keys.BIOMETRIC_ENABLED] ?: false,
             biometricWrappedDekB64 = prefs[Keys.BIOMETRIC_WRAPPED_DEK],
             biometricWrappedIvB64 = prefs[Keys.BIOMETRIC_WRAPPED_IV],
@@ -73,6 +79,13 @@ class VaultPreferences(private val context: Context) {
             prefs[Keys.MASTER_WRAPPED_DEK] = wrappedDekB64
             prefs[Keys.MASTER_WRAPPED_IV] = ivB64
             prefs[Keys.LAST_MASTER_AUTH_TS] = System.currentTimeMillis()
+        }
+    }
+
+    suspend fun saveDekWrappedMasterPassword(ciphertextB64: String, ivB64: String) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.DEK_WRAPPED_MASTER] = ciphertextB64
+            prefs[Keys.DEK_WRAPPED_MASTER_IV] = ivB64
         }
     }
 

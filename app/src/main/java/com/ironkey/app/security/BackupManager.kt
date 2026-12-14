@@ -18,7 +18,7 @@ import java.nio.charset.CodingErrorAction
 import java.util.zip.ZipInputStream
 
 /**
- * Portable .ironkey encrypted container format (v1) + universal Excel (.xlsx, .xls, Google Sheets) & CSV importer.
+ * Portable .ironkey encrypted container format (v1) + universal Excel (.xlsx, .xls, .ods, Google Sheets, HTML-xls) & CSV importer.
  */
 object BackupManager {
 
@@ -87,9 +87,6 @@ object BackupManager {
         return container.toString(2).toByteArray(Charsets.UTF_8)
     }
 
-    /**
-     * Writes encrypted .ironkey container into private cacheDir/exports/ for Google Drive Share Sheet.
-     */
     fun exportToCacheFile(
         context: Context,
         entries: List<VaultEntry>,
@@ -105,9 +102,6 @@ object BackupManager {
         outFile
     }
 
-    /**
-     * Writes encrypted .ironkey container to a local SAF URI using ParcelFileDescriptor.
-     */
     fun exportToUri(
         context: Context,
         uri: Uri,
@@ -202,15 +196,17 @@ object BackupManager {
 
     private fun readAllBytesFromUri(context: Context, uri: Uri): ByteArray {
         val resolver = context.contentResolver
-        val mime = resolver.getType(uri) ?: ""
+        val mime = runCatching { resolver.getType(uri) }.getOrNull() ?: ""
 
-        // If the user selected a native Google Sheet in Google Drive, export it as .xlsx
+        // 1. Native Google Sheet selected from Google Drive
         if (mime == "application/vnd.google-apps.spreadsheet") {
-            val afd = resolver.openTypedAssetFileDescriptor(
-                uri,
-                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                null
-            ) ?: error("Impossibile esportare il Foglio Google")
+            val afd = runCatching {
+                resolver.openTypedAssetFileDescriptor(
+                    uri,
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    null
+                )
+            }.getOrNull() ?: error("Impossibile esportare il Foglio Google")
             afd.use { descriptor ->
                 descriptor.createInputStream().use { input ->
                     return input.readBytes()
@@ -218,30 +214,37 @@ object BackupManager {
             }
         }
 
-        resolver.openInputStream(uri)?.use { input ->
-            return input.readBytes()
-        }
+        // 2. Standard InputStream (safely caught so fallback runs if OEM provider throws)
+        val streamBytes = runCatching {
+            resolver.openInputStream(uri)?.use { it.readBytes() }
+        }.getOrNull()
+        if (streamBytes != null) return streamBytes
 
-        resolver.openFileDescriptor(uri, "r")?.use { pfd ->
-            java.io.FileInputStream(pfd.fileDescriptor).use { fis ->
-                return fis.readBytes()
+        // 3. ParcelFileDescriptor fallback
+        val pfdBytes = runCatching {
+            resolver.openFileDescriptor(uri, "r")?.use { pfd ->
+                java.io.FileInputStream(pfd.fileDescriptor).use { it.readBytes() }
             }
-        }
+        }.getOrNull()
+        if (pfdBytes != null) return pfdBytes
 
-        error("Impossibile aprire il file selezionato")
+        error("Impossibile leggere il file dal percorso selezionato (URI: ${uri.authority ?: "sconosciuto"})")
     }
 
     /**
      * Universal spreadsheet importer:
-     * - .xlsx (Excel 2007+ & exported Google Sheets)
+     * - .xlsx (Excel 2007+ & Google Sheets)
+     * - .ods (LibreOffice / OpenOffice Calc)
      * - .xls (Legacy Excel 97-2003 BIFF8 binary)
+     * - HTML tables saved as .xls (<table...<tr>...<td>)
+     * - XML Spreadsheet 2003 (<Row><Cell><Data>)
      * - .csv / .tsv / .txt (UTF-8 and Windows-1252/ISO-8859-1)
      */
     fun importSpreadsheetFromUri(context: Context, uri: Uri): Result<List<VaultEntry>> = runCatching {
         val bytes = readAllBytesFromUri(context, uri)
         require(bytes.isNotEmpty()) { "Il file selezionato è vuoto (0 byte)." }
 
-        val isZipXlsx = bytes.size >= 4 &&
+        val isZip = bytes.size >= 4 &&
             bytes[0] == 0x50.toByte() &&
             bytes[1] == 0x4B.toByte()
 
@@ -251,13 +254,65 @@ object BackupManager {
             bytes[2] == 0x11.toByte() &&
             bytes[3] == 0xE0.toByte()
 
+        val detectedFormat: String
         val rows: List<List<String>> = when {
-            isZipXlsx -> parseAllXlsxSheets(bytes)
-            isLegacyOleXls -> parseLegacyXlsRows(bytes)
-            else -> parseCsvRows(decodeTextSmart(bytes))
+            isZip -> {
+                val zipEntries = listZipEntries(bytes)
+                if (zipEntries.any { it.equals("content.xml", ignoreCase = true) }) {
+                    detectedFormat = "OpenDocument (.ods)"
+                    parseOdsRows(bytes)
+                } else {
+                    detectedFormat = "Excel (.xlsx)"
+                    parseAllXlsxSheets(bytes)
+                }
+            }
+            isLegacyOleXls -> {
+                detectedFormat = "Excel 97-2003 (.xls)"
+                parseLegacyXlsRows(bytes)
+            }
+            else -> {
+                val text = decodeTextSmart(bytes)
+                val trimmedStart = text.trimStart().take(600).lowercase()
+                when {
+                    trimmedStart.contains("<html") || trimmedStart.contains("<table") || trimmedStart.contains("<tr") -> {
+                        detectedFormat = "Tabella HTML (.xls)"
+                        parseHtmlTableRows(text)
+                    }
+                    trimmedStart.contains("<workbook") || trimmedStart.contains("<worksheet") -> {
+                        detectedFormat = "Excel XML 2003"
+                        parseXml2003SpreadsheetRows(text)
+                    }
+                    else -> {
+                        detectedFormat = "CSV / Testo"
+                        parseCsvRows(text)
+                    }
+                }
+            }
         }
 
-        mapRowsToVaultEntries(rows)
+        val entries = mapRowsToVaultEntries(rows)
+        if (entries.isEmpty()) {
+            val nonBlankRows = rows.filter { r -> r.any { it.isNotBlank() } }
+            val sample = nonBlankRows.firstOrNull()?.take(4)?.joinToString(" | ") ?: "nessuna riga"
+            error(
+                "Formato rilevato: $detectedFormat (${nonBlankRows.size} righe lette, prima riga: "$sample"), " +
+                    "ma nessuna credenziale valida estratta. Assicurati di avere almeno 2 colonne (es. Servizio e Password)."
+            )
+        }
+        entries
+    }
+
+    private fun listZipEntries(zipBytes: ByteArray): List<String> {
+        val names = mutableListOf<String>()
+        ZipInputStream(ByteArrayInputStream(zipBytes)).use { zis ->
+            var entry = zis.nextEntry
+            while (entry != null) {
+                names.add(entry.name.trimStart('/'))
+                zis.closeEntry()
+                entry = zis.nextEntry
+            }
+        }
+        return names
     }
 
     private fun decodeTextSmart(bytes: ByteArray): String {
@@ -281,44 +336,64 @@ object BackupManager {
         val rows = rawRows.filter { row -> row.any { it.isNotBlank() } }
         if (rows.isEmpty()) return emptyList()
 
-        val firstRow = rows.first().map {
-            it.removePrefix("\uFEFF").lowercase().trim()
-        }
-
         val titleKeys = setOf(
             "name", "title", "titolo", "servizio", "service", "account",
-            "piattaforma", "portale", "descrizione", "voce", "app", "sito/servizio", "nome"
+            "piattaforma", "portale", "descrizione", "voce", "app", "sito/servizio", "nome", "banca", "ente"
         )
         val urlKeys = setOf(
             "url", "login_uri", "website", "sito", "sito web", "link",
-            "indirizzo", "web", "dominio", "pagina", "indirizzo web"
+            "indirizzo", "web", "dominio", "pagina", "indirizzo web", "www"
         )
         val userKeys = setOf(
             "username", "login_username", "email", "e-mail", "mail", "utente",
-            "nome utente", "user", "login", "id", "codice utente", "account utente", "utenza"
+            "nome utente", "user", "login", "id", "codice utente", "account utente", "utenza", "user id"
         )
         val passKeys = setOf(
             "password", "login_password", "pass", "pwd", "psw", "chiave",
-            "parola d'ordine", "segreto", "codice", "pin", "passw"
+            "parola d'ordine", "segreto", "codice", "pin", "passw", "pw"
         )
         val noteKeys = setOf(
-            "note", "notes", "annotazioni", "commenti", "dettagli", "altro", "info", "extra"
+            "note", "notes", "annotazioni", "commenti", "dettagli", "altro", "info", "extra", "osservazioni"
         )
         val catKeys = setOf(
             "category", "categoria", "cartella", "folder", "gruppo", "tipo"
         )
         val totpKeys = setOf("login_totp", "totp", "2fa", "otp")
 
-        val idxTitle = firstRow.indexOfFirst { it in titleKeys }
-        val idxUrl = firstRow.indexOfFirst { it in urlKeys }
-        val idxUser = firstRow.indexOfFirst { it in userKeys }
-        val idxPass = firstRow.indexOfFirst { it in passKeys }
-        val idxNote = firstRow.indexOfFirst { it in noteKeys }
-        val idxCat = firstRow.indexOfFirst { it in catKeys }
-        val idxTotp = firstRow.indexOfFirst { it in totpKeys }
+        // Scan the first 6 non-empty rows to find the header row (skips decorative title banners)
+        var headerRowIndex = -1
+        var idxTitle = -1
+        var idxUrl = -1
+        var idxUser = -1
+        var idxPass = -1
+        var idxNote = -1
+        var idxCat = -1
+        var idxTotp = -1
 
-        val hasHeader = idxTitle >= 0 || idxUrl >= 0 || idxUser >= 0 || idxPass >= 0
-        val startIndex = if (hasHeader) 1 else 0
+        for (rIdx in 0 until rows.size.coerceAtMost(6)) {
+            val candidate = rows[rIdx].map {
+                it.removePrefix("\uFEFF").lowercase().trim()
+            }
+            val t = candidate.indexOfFirst { it in titleKeys }
+            val u = candidate.indexOfFirst { it in urlKeys }
+            val us = candidate.indexOfFirst { it in userKeys }
+            val p = candidate.indexOfFirst { it in passKeys }
+            val matchCount = listOf(t, u, us, p).count { it >= 0 }
+            if (matchCount >= 2 || (matchCount == 1 && (p >= 0 || us >= 0))) {
+                headerRowIndex = rIdx
+                idxTitle = t
+                idxUrl = u
+                idxUser = us
+                idxPass = p
+                idxNote = candidate.indexOfFirst { it in noteKeys }
+                idxCat = candidate.indexOfFirst { it in catKeys }
+                idxTotp = candidate.indexOfFirst { it in totpKeys }
+                break
+            }
+        }
+
+        val hasHeader = headerRowIndex >= 0
+        val startIndex = if (hasHeader) headerRowIndex + 1 else 0
 
         val entries = mutableListOf<VaultEntry>()
         for (i in startIndex until rows.size) {
@@ -343,6 +418,10 @@ object BackupManager {
                 rawTotp = col(idxTotp)
                 title = rawTitle.ifBlank { url.ifBlank { username.ifBlank { "Voce #$i" } } }
             } else {
+                // Headerless table: skip single-cell title banners if row has only 1 column and >1 rows exist
+                if (cols.count { it.isNotBlank() } == 1 && rows.size > 1) {
+                    continue
+                }
                 when (cols.size) {
                     1 -> {
                         title = col(0)
@@ -413,9 +492,9 @@ object BackupManager {
             while (entry != null) {
                 val name = entry.name.trimStart('/')
                 val lower = name.lowercase()
-                if (lower == "xl/sharedstrings.xml") {
+                if (lower.endsWith("sharedstrings.xml")) {
                     sharedStringsXml = zis.readBytes()
-                } else if (lower.startsWith("xl/worksheets/sheet") && lower.endsWith(".xml")) {
+                } else if (lower.contains("worksheets/") && lower.endsWith(".xml") && !lower.contains("_rels")) {
                     sheets[lower] = zis.readBytes()
                 }
                 zis.closeEntry()
@@ -450,9 +529,10 @@ object BackupManager {
 
         var event = parser.eventType
         while (event != XmlPullParser.END_DOCUMENT) {
+            val tag = parser.name?.substringAfter(':') ?: ""
             when (event) {
                 XmlPullParser.START_TAG -> {
-                    when (parser.name) {
+                    when (tag) {
                         "si" -> {
                             inSi = true
                             sb.clear()
@@ -465,7 +545,7 @@ object BackupManager {
                     if (inSi && !inPhonetic && inT) sb.append(parser.text ?: "")
                 }
                 XmlPullParser.END_TAG -> {
-                    when (parser.name) {
+                    when (tag) {
                         "t" -> inT = false
                         "rPh" -> inPhonetic = false
                         "si" -> {
@@ -496,9 +576,10 @@ object BackupManager {
 
         var event = parser.eventType
         while (event != XmlPullParser.END_DOCUMENT) {
+            val tag = parser.name?.substringAfter(':') ?: ""
             when (event) {
                 XmlPullParser.START_TAG -> {
-                    when (parser.name) {
+                    when (tag) {
                         "row" -> {
                             inRow = true
                             currentRow = mutableListOf()
@@ -511,7 +592,7 @@ object BackupManager {
                             valueSb.clear()
                         }
                         "v" -> if (inCell) inValue = true
-                        "t" -> if (inCell && cellType == "inlineStr") inInlineText = true
+                        "t" -> if (inCell) inInlineText = true
                     }
                 }
                 XmlPullParser.TEXT -> {
@@ -520,7 +601,7 @@ object BackupManager {
                     }
                 }
                 XmlPullParser.END_TAG -> {
-                    when (parser.name) {
+                    when (tag) {
                         "v" -> inValue = false
                         "t" -> inInlineText = false
                         "c" -> if (inRow && inCell) {
@@ -576,6 +657,155 @@ object BackupManager {
             }
         }
         return (col - 1).coerceAtLeast(0)
+    }
+
+    private fun parseOdsRows(zipBytes: ByteArray): List<List<String>> {
+        var contentXml: ByteArray? = null
+        ZipInputStream(ByteArrayInputStream(zipBytes)).use { zis ->
+            var entry = zis.nextEntry
+            while (entry != null) {
+                if (entry.name.trimStart('/').equals("content.xml", ignoreCase = true)) {
+                    contentXml = zis.readBytes()
+                    break
+                }
+                zis.closeEntry()
+                entry = zis.nextEntry
+            }
+        }
+        val xmlBytes = contentXml ?: error("content.xml non trovato nel file .ods")
+        val rows = mutableListOf<List<String>>()
+        val parser = Xml.newPullParser()
+        parser.setInput(ByteArrayInputStream(xmlBytes), "UTF-8")
+
+        var currentRow = mutableListOf<String>()
+        var inRow = false
+        var inCell = false
+        var inPara = false
+        var repeatCols = 1
+        val cellSb = StringBuilder()
+
+        var event = parser.eventType
+        while (event != XmlPullParser.END_DOCUMENT) {
+            val tag = parser.name?.substringAfter(':') ?: ""
+            when (event) {
+                XmlPullParser.START_TAG -> {
+                    when (tag) {
+                        "table-row" -> {
+                            inRow = true
+                            currentRow = mutableListOf()
+                        }
+                        "table-cell" -> if (inRow) {
+                            inCell = true
+                            cellSb.clear()
+                            repeatCols = 1
+                            for (a in 0 until parser.attributeCount) {
+                                if (parser.getAttributeName(a).endsWith("number-columns-repeated")) {
+                                    repeatCols = parser.getAttributeValue(a).toIntOrNull()?.coerceIn(1, 30) ?: 1
+                                }
+                            }
+                        }
+                        "p" -> if (inCell) {
+                            if (cellSb.isNotEmpty()) cellSb.append(" ")
+                            inPara = true
+                        }
+                    }
+                }
+                XmlPullParser.TEXT -> {
+                    if (inCell && inPara) cellSb.append(parser.text ?: "")
+                }
+                XmlPullParser.END_TAG -> {
+                    when (tag) {
+                        "p" -> inPara = false
+                        "table-cell" -> if (inRow && inCell) {
+                            val valStr = cellSb.toString()
+                            if (valStr.isNotEmpty() || currentRow.size < 20) {
+                                repeat(repeatCols) {
+                                    if (currentRow.size < 50) currentRow.add(valStr)
+                                }
+                            }
+                            inCell = false
+                        }
+                        "table-row" -> if (inRow) {
+                            rows.add(currentRow)
+                            inRow = false
+                        }
+                    }
+                }
+            }
+            event = parser.next()
+        }
+        return rows
+    }
+
+    private fun parseHtmlTableRows(html: String): List<List<String>> {
+        val rows = mutableListOf<List<String>>()
+        val trRegex = Regex("(?is)<tr[^>]*>(.*?)</tr>")
+        val tdRegex = Regex("(?is)<t[dh][^>]*>(.*?)</t[dh]>")
+        val tagStrip = Regex("<[^>]+>")
+
+        for (trMatch in trRegex.findAll(html)) {
+            val cells = mutableListOf<String>()
+            for (tdMatch in tdRegex.findAll(trMatch.groupValues[1])) {
+                val cleaned = tdMatch.groupValues[1]
+                    .replace(tagStrip, " ")
+                    .replace("&nbsp;", " ")
+                    .replace("&amp;", "&")
+                    .replace("&lt;", "<")
+                    .replace("&gt;", ">")
+                    .replace("&quot;", """)
+                    .replace("&#39;", "'")
+                    .replace(Regex("\s+"), " ")
+                    .trim()
+                cells.add(cleaned)
+            }
+            if (cells.isNotEmpty()) rows.add(cells)
+        }
+        return rows
+    }
+
+    private fun parseXml2003SpreadsheetRows(xml: String): List<List<String>> {
+        val rows = mutableListOf<List<String>>()
+        val parser = Xml.newPullParser()
+        parser.setInput(ByteArrayInputStream(xml.toByteArray(Charsets.UTF_8)), "UTF-8")
+
+        var currentRow = mutableListOf<String>()
+        var inRow = false
+        var inData = false
+        val sb = StringBuilder()
+
+        var event = parser.eventType
+        while (event != XmlPullParser.END_DOCUMENT) {
+            val tag = parser.name?.substringAfter(':') ?: ""
+            when (event) {
+                XmlPullParser.START_TAG -> {
+                    when (tag) {
+                        "Row" -> {
+                            inRow = true
+                            currentRow = mutableListOf()
+                        }
+                        "Data" -> if (inRow) {
+                            inData = true
+                            sb.clear()
+                        }
+                    }
+                }
+                XmlPullParser.TEXT -> if (inData) sb.append(parser.text ?: "")
+                XmlPullParser.END_TAG -> {
+                    when (tag) {
+                        "Data" -> if (inData) {
+                            currentRow.add(sb.toString())
+                            inData = false
+                        }
+                        "Row" -> if (inRow) {
+                            rows.add(currentRow)
+                            inRow = false
+                        }
+                    }
+                }
+            }
+            event = parser.next()
+        }
+        return rows
     }
 
     /**
@@ -662,7 +892,7 @@ object BackupManager {
             if (dataStart + recLen > wbLen) break
 
             when (recType) {
-                0x00FC -> { // SST (Shared String Table)
+                0x00FC -> { // SST
                     if (recLen >= 8) {
                         val uniqueCount = wb.getInt(dataStart + 4)
                         var p = dataStart + 8
@@ -748,9 +978,11 @@ object BackupManager {
         val semicolons = firstLine.count { it == ';' }
         val commas = firstLine.count { it == ',' }
         val tabs = firstLine.count { it == '\t' }
+        val pipes = firstLine.count { it == '|' }
         val delimiter = when {
-            semicolons > commas && semicolons >= tabs -> ';'
-            tabs > commas && tabs > semicolons -> '\t'
+            semicolons >= commas && semicolons >= tabs && semicolons >= pipes && semicolons > 0 -> ';'
+            tabs > commas && tabs > semicolons && tabs >= pipes -> '\t'
+            pipes > commas && pipes > semicolons -> '|'
             else -> ','
         }
 

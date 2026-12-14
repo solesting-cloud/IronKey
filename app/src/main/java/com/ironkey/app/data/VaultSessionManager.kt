@@ -62,6 +62,42 @@ class VaultSessionManager(private val context: Context) {
         }
     }
 
+    private suspend fun storeMasterPasswordWrappedWithDek(masterPassword: CharArray, dek: ByteArray) {
+        val pwBytes = masterPassword.concatToString().toByteArray(Charsets.UTF_8)
+        try {
+            val enc = CryptoEngine.encryptAesGcm(pwBytes, dek)
+            preferences.saveDekWrappedMasterPassword(
+                ciphertextB64 = CryptoEngine.toBase64(enc.ciphertext),
+                ivB64 = CryptoEngine.toBase64(enc.iv)
+            )
+        } finally {
+            CryptoEngine.wipe(pwBytes)
+        }
+    }
+
+    /**
+     * Retrieves the vault Master Password when the vault is UNLOCKED (even if unlocked via fingerprint),
+     * so export dialogs can pre-fill it by default.
+     */
+    suspend fun getUnlockedMasterPassword(): String {
+        val dek = currentDek ?: return ""
+        val cfg = preferences.getConfig()
+        val ctB64 = cfg.dekWrappedMasterB64 ?: return ""
+        val ivB64 = cfg.dekWrappedMasterIvB64 ?: return ""
+        return try {
+            val plain = CryptoEngine.decryptAesGcm(
+                CryptoEngine.fromBase64(ctB64),
+                CryptoEngine.fromBase64(ivB64),
+                dek
+            )
+            val str = plain.toString(Charsets.UTF_8)
+            CryptoEngine.wipe(plain)
+            str
+        } catch (_: Exception) {
+            ""
+        }
+    }
+
     suspend fun createNewVault(masterPassword: CharArray): Result<Unit> = runCatching {
         val dek = CryptoEngine.generateDek()
         val salt = CryptoEngine.randomBytes(16)
@@ -73,6 +109,7 @@ class VaultSessionManager(private val context: Context) {
                 wrappedDekB64 = CryptoEngine.toBase64(wrapped.ciphertext),
                 ivB64 = CryptoEngine.toBase64(wrapped.iv)
             )
+            storeMasterPasswordWrappedWithDek(masterPassword, dek)
             openDatabaseWithDek(dek)
         } finally {
             CryptoEngine.wipe(kek)
@@ -90,13 +127,18 @@ class VaultSessionManager(private val context: Context) {
         val dek = try {
             CryptoEngine.decryptAesGcm(wrappedDek, iv, kek)
         } catch (_: Exception) {
+            CryptoEngine.wipe(masterPassword)
             error("Master Password errata")
         } finally {
             CryptoEngine.wipe(kek)
+        }
+        try {
+            storeMasterPasswordWrappedWithDek(masterPassword, dek)
+            preferences.updateLastMasterAuth()
+            openDatabaseWithDek(dek)
+        } finally {
             CryptoEngine.wipe(masterPassword)
         }
-        preferences.updateLastMasterAuth()
-        openDatabaseWithDek(dek)
     }
 
     suspend fun enableBiometricsWithCipher(authenticatedCipher: Cipher): Result<Unit> = runCatching {
@@ -141,6 +183,7 @@ class VaultSessionManager(private val context: Context) {
                 wrappedDekB64 = CryptoEngine.toBase64(rewrapped.ciphertext),
                 ivB64 = CryptoEngine.toBase64(rewrapped.iv)
             )
+            storeMasterPasswordWrappedWithDek(newPassword, dek)
         } finally {
             CryptoEngine.wipe(newKek)
             CryptoEngine.wipe(newPassword)
