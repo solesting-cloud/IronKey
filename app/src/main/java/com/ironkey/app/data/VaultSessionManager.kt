@@ -1,0 +1,172 @@
+package com.ironkey.app.data
+
+import android.content.Context
+import com.ironkey.app.security.CryptoEngine
+import com.ironkey.app.security.VaultPreferences
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import javax.crypto.Cipher
+
+enum class VaultState {
+    LOADING,
+    UNINITIALIZED,
+    LOCKED,
+    UNLOCKED
+}
+
+class VaultSessionManager(private val context: Context) {
+
+    val preferences = VaultPreferences(context)
+
+    private val _state = MutableStateFlow(VaultState.LOADING)
+    val state: StateFlow<VaultState> = _state.asStateFlow()
+
+    @Volatile
+    private var currentDek: ByteArray? = null
+
+    @Volatile
+    private var database: VaultDatabase? = null
+
+    private var backgroundTimestamp: Long = 0L
+
+    suspend fun refreshInitialState() {
+        val cfg = preferences.getConfig()
+        _state.value = when {
+            !cfg.isInitialized -> VaultState.UNINITIALIZED
+            database != null && currentDek != null -> VaultState.UNLOCKED
+            else -> VaultState.LOCKED
+        }
+    }
+
+    suspend fun createNewVault(masterPassword: CharArray): Result<Unit> = runCatching {
+        val dek = CryptoEngine.generateDek()
+        val salt = CryptoEngine.randomBytes(16)
+        val kek = CryptoEngine.deriveKeyArgon2id(masterPassword, salt)
+        try {
+            val wrapped = CryptoEngine.encryptAesGcm(dek, kek)
+            preferences.saveMasterSlot(
+                saltB64 = CryptoEngine.toBase64(salt),
+                wrappedDekB64 = CryptoEngine.toBase64(wrapped.ciphertext),
+                ivB64 = CryptoEngine.toBase64(wrapped.iv)
+            )
+            openDatabaseWithDek(dek)
+        } finally {
+            CryptoEngine.wipe(kek)
+            CryptoEngine.wipe(masterPassword)
+        }
+    }
+
+    suspend fun unlockWithMasterPassword(masterPassword: CharArray): Result<Unit> = runCatching {
+        val cfg = preferences.getConfig()
+        val salt = CryptoEngine.fromBase64(cfg.masterSaltB64 ?: error("Vault non inizializzato"))
+        val wrappedDek = CryptoEngine.fromBase64(cfg.masterWrappedDekB64 ?: error("Slot master mancante"))
+        val iv = CryptoEngine.fromBase64(cfg.masterWrappedIvB64 ?: error("IV master mancante"))
+
+        val kek = CryptoEngine.deriveKeyArgon2id(masterPassword, salt)
+        val dek = try {
+            CryptoEngine.decryptAesGcm(wrappedDek, iv, kek)
+        } catch (_: Exception) {
+            error("Master Password errata")
+        } finally {
+            CryptoEngine.wipe(kek)
+            CryptoEngine.wipe(masterPassword)
+        }
+        preferences.updateLastMasterAuth()
+        openDatabaseWithDek(dek)
+    }
+
+    suspend fun enableBiometricsWithCipher(authenticatedCipher: Cipher): Result<Unit> = runCatching {
+        val dek = currentDek ?: error("Vault bloccato")
+        val wrapped = authenticatedCipher.doFinal(dek)
+        val iv = authenticatedCipher.iv
+        preferences.saveBiometricSlot(
+            wrappedDekB64 = CryptoEngine.toBase64(wrapped),
+            ivB64 = CryptoEngine.toBase64(iv)
+        )
+    }
+
+    suspend fun unlockWithBiometricCipher(authenticatedCipher: Cipher): Result<Unit> = runCatching {
+        val cfg = preferences.getConfig()
+        val wrappedDek = CryptoEngine.fromBase64(cfg.biometricWrappedDekB64 ?: error("Biometria non configurata"))
+        val dek = authenticatedCipher.doFinal(wrappedDek)
+        openDatabaseWithDek(dek)
+    }
+
+    suspend fun changeMasterPassword(currentPassword: CharArray, newPassword: CharArray): Result<Unit> = runCatching {
+        val cfg = preferences.getConfig()
+        val salt = CryptoEngine.fromBase64(cfg.masterSaltB64 ?: error("Vault non inizializzato"))
+        val wrappedDek = CryptoEngine.fromBase64(cfg.masterWrappedDekB64 ?: error("Slot master mancante"))
+        val iv = CryptoEngine.fromBase64(cfg.masterWrappedIvB64 ?: error("IV master mancante"))
+
+        // Verify current password first
+        val oldKek = CryptoEngine.deriveKeyArgon2id(currentPassword, salt)
+        val dek = try {
+            CryptoEngine.decryptAesGcm(wrappedDek, iv, oldKek)
+        } catch (_: Exception) {
+            error("Password attuale errata")
+        } finally {
+            CryptoEngine.wipe(oldKek)
+            CryptoEngine.wipe(currentPassword)
+        }
+
+        // Re-wrap the same DEK with the new password (no DB re-encryption needed!)
+        val newSalt = CryptoEngine.randomBytes(16)
+        val newKek = CryptoEngine.deriveKeyArgon2id(newPassword, newSalt)
+        try {
+            val rewrapped = CryptoEngine.encryptAesGcm(dek, newKek)
+            preferences.saveMasterSlot(
+                saltB64 = CryptoEngine.toBase64(newSalt),
+                wrappedDekB64 = CryptoEngine.toBase64(rewrapped.ciphertext),
+                ivB64 = CryptoEngine.toBase64(rewrapped.iv)
+            )
+        } finally {
+            CryptoEngine.wipe(newKek)
+            CryptoEngine.wipe(newPassword)
+            CryptoEngine.wipe(dek)
+        }
+    }
+
+    private fun openDatabaseWithDek(dek: ByteArray) {
+        database?.close()
+        CryptoEngine.wipe(currentDek)
+        currentDek = dek.copyOf()
+        database = VaultDatabase.open(context, dek)
+        CryptoEngine.wipe(dek)
+        _state.value = VaultState.UNLOCKED
+    }
+
+    fun dao(): VaultDao? = database?.vaultDao()
+
+    fun isUnlocked(): Boolean = _state.value == VaultState.UNLOCKED && database != null
+
+    fun lock() {
+        database?.close()
+        database = null
+        CryptoEngine.wipe(currentDek)
+        currentDek = null
+        if (_state.value == VaultState.UNLOCKED) {
+            _state.value = VaultState.LOCKED
+        }
+    }
+
+    fun onAppBackgrounded() {
+        backgroundTimestamp = System.currentTimeMillis()
+    }
+
+    suspend fun onAppForegrounded() {
+        if (_state.value != VaultState.UNLOCKED) return
+        val timeout = preferences.getConfig().autoLockSeconds
+        if (timeout == 0) {
+            lock()
+            return
+        }
+        if (backgroundTimestamp > 0L) {
+            val elapsedSec = (System.currentTimeMillis() - backgroundTimestamp) / 1000L
+            if (elapsedSec >= timeout) {
+                lock()
+            }
+        }
+        backgroundTimestamp = 0L
+    }
+}

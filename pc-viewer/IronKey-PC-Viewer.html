@@ -1,0 +1,348 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>IronKey — PC Vault Viewer (Offline)</title>
+<style>
+  :root {
+    --obsidian: #050608;
+    --carbon: #0D1117;
+    --slate: #161B22;
+    --border: #28303D;
+    --ivory: #F4F6FA;
+    --steel: #8B949E;
+    --cyan: #38BDF8;
+    --cyan-dim: #0C2D42;
+    --emerald: #10B981;
+    --crimson: #EF4444;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: var(--obsidian);
+    color: var(--ivory);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    min-height: 100vh;
+    padding: 28px 18px;
+  }
+  .container { max-width: 920px; margin: 0 auto; }
+  header {
+    display: flex; justify-content: space-between; align-items: center;
+    padding-bottom: 20px; border-bottom: 1px solid var(--border); margin-bottom: 24px;
+  }
+  .brand { display: flex; align-items: center; gap: 14px; }
+  .badge {
+    width: 44px; height: 44px; border-radius: 12px; background: var(--cyan-dim);
+    border: 1.5px solid var(--cyan); display: grid; place-items: center;
+    font-weight: 800; color: var(--cyan); font-size: 18px;
+  }
+  h1 { font-size: 22px; letter-spacing: 1px; }
+  .sub { font-size: 12px; color: var(--steel); }
+  .card {
+    background: var(--carbon); border: 1px solid var(--border);
+    border-radius: 16px; padding: 22px; margin-bottom: 16px;
+  }
+  .dropzone {
+    border: 1.5px dashed var(--cyan); border-radius: 14px; padding: 34px;
+    text-align: center; cursor: pointer; background: rgba(56, 189, 248, 0.04);
+    transition: background 0.2s;
+  }
+  .dropzone:hover { background: rgba(56, 189, 248, 0.09); }
+  input[type="password"], input[type="text"] {
+    width: 100%; background: var(--slate); border: 1px solid var(--border);
+    color: var(--ivory); border-radius: 10px; padding: 12px 14px; font-size: 15px;
+    outline: none;
+  }
+  input:focus { border-color: var(--cyan); }
+  button {
+    background: var(--cyan); color: var(--obsidian); border: none; border-radius: 10px;
+    padding: 12px 18px; font-weight: 700; cursor: pointer; font-size: 14px;
+  }
+  button.secondary {
+    background: var(--slate); color: var(--ivory); border: 1px solid var(--border);
+  }
+  button.danger { background: transparent; color: var(--crimson); border: 1px solid var(--crimson); }
+  .row { display: flex; gap: 10px; align-items: center; margin-top: 12px; }
+  .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+  .entry {
+    background: var(--carbon); border: 1px solid var(--border);
+    border-radius: 14px; padding: 16px; margin-bottom: 12px;
+  }
+  .entry-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
+  .tag {
+    font-size: 11px; padding: 3px 8px; border-radius: 6px;
+    background: var(--cyan-dim); color: var(--cyan); font-weight: 600;
+  }
+  .field {
+    display: flex; justify-content: space-between; align-items: center;
+    padding: 8px 0; border-top: 1px solid #1C212B; gap: 12px;
+  }
+  .field-label { font-size: 12px; color: var(--steel); }
+  .field-val { font-size: 14px; word-break: break-all; }
+  .totp-box {
+    background: var(--slate); border: 1px solid var(--cyan); border-radius: 10px;
+    padding: 8px 12px; display: inline-flex; align-items: center; gap: 12px; margin-top: 6px;
+  }
+  .totp-code { font-size: 20px; font-weight: 800; color: var(--cyan); letter-spacing: 2px; }
+  .error { color: var(--crimson); font-size: 13px; margin-top: 10px; }
+  .toast {
+    position: fixed; bottom: 20px; right: 20px; background: var(--emerald);
+    color: var(--obsidian); padding: 10px 16px; border-radius: 10px;
+    font-weight: 700; display: none;
+  }
+  .hidden { display: none; }
+</style>
+</head>
+<body>
+<div class="container">
+  <header>
+    <div class="brand">
+      <div class="badge">IK</div>
+      <div>
+        <h1>IRONKEY PC VIEWER</h1>
+        <div class="sub">100% Offline · Web Crypto AES-256-GCM + PBKDF2-SHA256</div>
+      </div>
+    </div>
+    <button id="lockBtn" class="danger hidden" onclick="lockVault()">Blocca Vault</button>
+  </header>
+
+  <div id="unlockPanel" class="card">
+    <div id="dropzone" class="dropzone" onclick="document.getElementById('fileInput').click()">
+      <div style="font-size:16px;font-weight:600;margin-bottom:6px;">Trascina qui il file <span class="mono">.ironkey</span> da Google Drive</div>
+      <div class="sub" id="fileStatus">oppure clicca per selezionarlo dal PC</div>
+      <input type="file" id="fileInput" class="hidden" accept=".ironkey,.json,*/*" />
+    </div>
+    <div class="row" style="margin-top:18px;">
+      <input type="password" id="masterPw" placeholder="Inserisci la password del file .ironkey" />
+      <button onclick="decryptVault()">SBLOCCA</button>
+    </div>
+    <div id="errorBox" class="error"></div>
+  </div>
+
+  <div id="vaultPanel" class="hidden">
+    <div class="card" style="padding:14px;">
+      <input type="text" id="searchInput" placeholder="Cerca per titolo, username, sito o categoria..." oninput="renderEntries()" />
+    </div>
+    <div id="entriesContainer"></div>
+  </div>
+</div>
+<div id="toast" class="toast">Copiato negli appunti</div>
+
+<script>
+let rawContainer = null;
+let decryptedEntries = [];
+let totpTimer = null;
+
+const dz = document.getElementById('dropzone');
+const fi = document.getElementById('fileInput');
+
+dz.addEventListener('dragover', e => { e.preventDefault(); });
+dz.addEventListener('drop', e => {
+  e.preventDefault();
+  if (e.dataTransfer.files.length) loadFile(e.dataTransfer.files[0]);
+});
+fi.addEventListener('change', e => {
+  if (e.target.files.length) loadFile(e.target.files[0]);
+});
+document.getElementById('masterPw').addEventListener('keydown', e => {
+  if (e.key === 'Enter') decryptVault();
+});
+
+function loadFile(file) {
+  const reader = new FileReader();
+  reader.onload = () => {
+    try {
+      rawContainer = JSON.parse(reader.result);
+      if (rawContainer.format !== 'ironkey-vault') throw new Error('Formato non valido');
+      document.getElementById('fileStatus').textContent = 'File pronto: ' + file.name;
+      document.getElementById('errorBox').textContent = '';
+    } catch (err) {
+      rawContainer = null;
+      document.getElementById('errorBox').textContent = 'File non valido (atteso formato .ironkey).';
+    }
+  };
+  reader.readAsText(file);
+}
+
+function b64ToBytes(b64) {
+  const bin = atob(b64);
+  const arr = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+  return arr;
+}
+
+async function decryptVault() {
+  const errBox = document.getElementById('errorBox');
+  errBox.textContent = '';
+  if (!rawContainer) { errBox.textContent = 'Seleziona prima un file .ironkey.'; return; }
+  const pw = document.getElementById('masterPw').value;
+  if (!pw) { errBox.textContent = 'Inserisci la password.'; return; }
+
+  try {
+    const salt = b64ToBytes(rawContainer.salt);
+    const iv = b64ToBytes(rawContainer.iv);
+    const ciphertext = b64ToBytes(rawContainer.ciphertext);
+    const iterations = rawContainer.iterations || 600000;
+
+    const baseKey = await crypto.subtle.importKey(
+      'raw', new TextEncoder().encode(pw), 'PBKDF2', false, ['deriveKey']
+    );
+    const aesKey = await crypto.subtle.deriveKey(
+      { name: 'PBKDF2', salt, iterations, hash: 'SHA-256' },
+      baseKey,
+      { name: 'AES-GCM', length: 256 },
+      false,
+      ['decrypt']
+    );
+    const plainBuf = await crypto.subtle.decrypt({ name: 'AES-GCM', iv }, aesKey, ciphertext);
+    const payload = JSON.parse(new TextDecoder().decode(plainBuf));
+    decryptedEntries = payload.entries || [];
+
+    document.getElementById('masterPw').value = '';
+    document.getElementById('unlockPanel').classList.add('hidden');
+    document.getElementById('vaultPanel').classList.remove('hidden');
+    document.getElementById('lockBtn').classList.remove('hidden');
+    renderEntries();
+    startTotpLoop();
+  } catch (e) {
+    errBox.textContent = 'Decifratura fallita: password errata o file corrotto.';
+  }
+}
+
+function lockVault() {
+  decryptedEntries = [];
+  if (totpTimer) clearInterval(totpTimer);
+  document.getElementById('entriesContainer').innerHTML = '';
+  document.getElementById('vaultPanel').classList.add('hidden');
+  document.getElementById('lockBtn').classList.add('hidden');
+  document.getElementById('unlockPanel').classList.remove('hidden');
+}
+
+function copyText(val) {
+  navigator.clipboard.writeText(val);
+  const t = document.getElementById('toast');
+  t.style.display = 'block';
+  setTimeout(() => { t.style.display = 'none'; }, 1800);
+}
+
+function esc(s) {
+  return String(s || '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+
+function decodeBase32(str) {
+  const clean = str.toUpperCase().replace(/[^A-Z2-7]/g, '');
+  let bits = '';
+  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+  for (const ch of clean) bits += alphabet.indexOf(ch).toString(2).padStart(5, '0');
+  const bytes = new Uint8Array(Math.floor(bits.length / 8));
+  for (let i = 0; i < bytes.length; i++) bytes[i] = parseInt(bits.slice(i * 8, i * 8 + 8), 2);
+  return bytes;
+}
+
+async function computeTotp(secret) {
+  const keyBytes = decodeBase32(secret);
+  if (!keyBytes.length) return '------';
+  const counter = Math.floor(Date.now() / 1000 / 30);
+  const buf = new ArrayBuffer(8);
+  const view = new DataView(buf);
+  view.setUint32(4, counter, false);
+  const key = await crypto.subtle.importKey('raw', keyBytes, { name: 'HMAC', hash: 'SHA-1' }, false, ['sign']);
+  const sig = new Uint8Array(await crypto.subtle.sign('HMAC', key, buf));
+  const offset = sig[sig.length - 1] & 0x0f;
+  const bin = ((sig[offset] & 0x7f) << 24) | (sig[offset+1] << 16) | (sig[offset+2] << 8) | sig[offset+3];
+  return String(bin % 1000000).padStart(6, '0');
+}
+
+async function refreshTotpWidgets() {
+  const rem = 30 - (Math.floor(Date.now() / 1000) % 30);
+  const nodes = document.querySelectorAll('[data-totp-secret]');
+  for (const el of nodes) {
+    const code = await computeTotp(el.getAttribute('data-totp-secret'));
+    el.querySelector('.totp-code').textContent = code.slice(0,3) + ' ' + code.slice(3);
+    el.querySelector('.totp-rem').textContent = rem + 's';
+    el.setAttribute('data-last-code', code);
+  }
+}
+
+function startTotpLoop() {
+  refreshTotpWidgets();
+  if (totpTimer) clearInterval(totpTimer);
+  totpTimer = setInterval(refreshTotpWidgets, 1000);
+}
+
+function renderEntries() {
+  const q = (document.getElementById('searchInput').value || '').toLowerCase().trim();
+  const list = decryptedEntries.filter(e =>
+    !q ||
+    (e.title || '').toLowerCase().includes(q) ||
+    (e.username || '').toLowerCase().includes(q) ||
+    (e.url || '').toLowerCase().includes(q) ||
+    (e.category || '').toLowerCase().includes(q)
+  );
+  const container = document.getElementById('entriesContainer');
+  if (!list.length) {
+    container.innerHTML = '<div class="card sub">Nessun elemento trovato.</div>';
+    return;
+  }
+  container.innerHTML = list.map((e, idx) => {
+    const fields = [];
+    if (e.username) fields.push(['Username', e.username, false]);
+    if (e.password) fields.push(['Password', e.password, true]);
+    if (e.url) fields.push(['Sito Web', e.url, false]);
+    if (e.cardHolder) fields.push(['Intestatario', e.cardHolder, false]);
+    if (e.cardNumber) fields.push(['Numero Carta', e.cardNumber, true]);
+    if (e.cardExpiry) fields.push(['Scadenza', e.cardExpiry, false]);
+    if (e.cardCvv) fields.push(['CVV', e.cardCvv, true]);
+    if (e.documentNumber) fields.push(['Documento', e.documentNumber, false]);
+    if (e.notes) fields.push(['Note', e.notes, false]);
+
+    const rowsHtml = fields.map(([lbl, val, secret], fIdx) => `
+      <div class="field">
+        <div>
+          <div class="field-label">${esc(lbl)}</div>
+          <div class="field-val ${secret ? 'mono' : ''}" id="f_${idx}_${fIdx}" data-raw="${esc(val)}" data-hidden="${secret}">
+            ${secret ? '••••••••••••' : esc(val)}
+          </div>
+        </div>
+        <div style="display:flex;gap:6px;">
+          ${secret ? `<button class="secondary" style="padding:6px 10px;" onclick="toggleField('f_${idx}_${fIdx}')">Mostra</button>` : ''}
+          <button class="secondary" style="padding:6px 10px;" onclick="copyById('f_${idx}_${fIdx}')">Copia</button>
+        </div>
+      </div>
+    `).join('');
+
+    const totpHtml = e.totpSecret ? `
+      <div class="totp-box" data-totp-secret="${esc(e.totpSecret)}" onclick="copyText(this.getAttribute('data-last-code') || '')" style="cursor:pointer;">
+        <span class="sub">2FA</span>
+        <span class="totp-code mono">--- ---</span>
+        <span class="totp-rem sub mono">--s</span>
+      </div>` : '';
+
+    return `
+      <div class="entry">
+        <div class="entry-head">
+          <div style="font-size:17px;font-weight:700;">${esc(e.title)}</div>
+          <span class="tag">${esc(e.type || 'LOGIN')}</span>
+        </div>
+        ${totpHtml}
+        ${rowsHtml}
+      </div>
+    `;
+  }).join('');
+  refreshTotpWidgets();
+}
+
+function toggleField(id) {
+  const el = document.getElementById(id);
+  const hidden = el.getAttribute('data-hidden') === 'true';
+  el.setAttribute('data-hidden', String(!hidden));
+  el.textContent = hidden ? el.getAttribute('data-raw') : '••••••••••••';
+}
+
+function copyById(id) {
+  const el = document.getElementById(id);
+  copyText(el.getAttribute('data-raw') || '');
+}
+</script>
+</body>
+</html>
