@@ -587,6 +587,9 @@ function copyById(id) {
     }
 
     private fun readAllBytesFromUri(context: Context, uri: Uri): ByteArray {
+        if (uri.scheme == "file" && uri.path != null) {
+            return File(uri.path!!).readBytes()
+        }
         val resolver = context.contentResolver
         val mime = runCatching { resolver.getType(uri) }.getOrNull() ?: ""
 

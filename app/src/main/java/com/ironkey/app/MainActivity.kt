@@ -24,6 +24,8 @@ import com.ironkey.app.data.VaultEntry
 import com.ironkey.app.data.VaultState
 import com.ironkey.app.security.BackupManager
 import com.ironkey.app.security.CryptoEngine
+import com.ironkey.app.ui.components.BuiltInFilePickerDialog
+import com.ironkey.app.ui.components.PickerFilterMode
 import com.ironkey.app.ui.screens.*
 import com.ironkey.app.ui.theme.IronColors
 import com.ironkey.app.ui.theme.IronKeyTheme
@@ -81,6 +83,7 @@ private fun IronKeyRoot(activity: FragmentActivity, app: IronKeyApp) {
     var activeBusyJob by remember { mutableStateOf<Job?>(null) }
     var statusDialogTitle by remember { mutableStateOf<String?>(null) }
     var statusDialogBody by remember { mutableStateOf<String?>(null) }
+    var builtInPickerMode by remember { mutableStateOf<PickerFilterMode?>(null) }
 
     fun showDialog(title: String, body: String) {
         statusDialogTitle = title
@@ -128,7 +131,7 @@ private fun IronKeyRoot(activity: FragmentActivity, app: IronKeyApp) {
                 busyMessage = null
                 showDialog(
                     "Timeout Lettura File",
-                    "Il file non ha risposto entro 25 secondi. Se si trova su Google Drive, scaricalo prima nella cartella Download del telefono."
+                    "Il file non ha risposto entro 25 secondi. Scaricalo nella cartella Download del telefono e riprova."
                 )
             } catch (t: Throwable) {
                 busyMessage = null
@@ -171,7 +174,7 @@ private fun IronKeyRoot(activity: FragmentActivity, app: IronKeyApp) {
                 busyMessage = null
                 showDialog(
                     "Lettura File Bloccata (Timeout)",
-                    "Il file selezionato non ha risposto entro 25 secondi.\n\nSoluzione: apri Google Drive, tocca i 3 puntini accanto al file -> 'Scarica', poi selezionalo dalla cartella Download."
+                    "Il file selezionato non ha risposto entro 25 secondi.\n\nScaricalo nella cartella Download del telefono e riprova."
                 )
             } catch (t: Throwable) {
                 busyMessage = null
@@ -185,7 +188,6 @@ private fun IronKeyRoot(activity: FragmentActivity, app: IronKeyApp) {
         }
     }
 
-    // Top-level ActivityResultLaunchers (registered outside conditional UI states)
     val localExportLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("text/html")
     ) { uri: Uri? ->
@@ -225,21 +227,57 @@ private fun IronKeyRoot(activity: FragmentActivity, app: IronKeyApp) {
         }
     }
 
-    val importOpenDocLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.OpenDocument()
-    ) { uri: Uri? -> handleBackupImportUri(uri) }
+    val genericActivityResultLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        val uri = result.data?.data
+        val mode = builtInPickerMode
+        if (uri != null) {
+            builtInPickerMode = null
+            if (mode == PickerFilterMode.BACKUP) {
+                handleBackupImportUri(uri)
+            } else {
+                handleSpreadsheetImportUri(uri)
+            }
+        } else {
+            // User cancelled external picker -> wipe any pending backup password
+            if (mode == PickerFilterMode.BACKUP) {
+                CryptoEngine.wipe(session.consumeSafPassword())
+            }
+            builtInPickerMode = null
+        }
+    }
 
-    val importGetContentLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.GetContent()
-    ) { uri: Uri? -> handleBackupImportUri(uri) }
+    fun launchSystemOrBuiltInPicker(mode: PickerFilterMode) {
+        val getContentIntent = Intent(Intent.ACTION_GET_CONTENT).apply {
+            type = "*/*"
+            addCategory(Intent.CATEGORY_OPENABLE)
+        }
+        val openDocIntent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            type = "*/*"
+            addCategory(Intent.CATEGORY_OPENABLE)
+        }
 
-    val excelOpenDocLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.OpenDocument()
-    ) { uri: Uri? -> handleSpreadsheetImportUri(uri) }
+        val pm = activity.packageManager
+        val hasSystemHandler =
+            getContentIntent.resolveActivity(pm) != null || openDocIntent.resolveActivity(pm) != null
 
-    val excelGetContentLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.GetContent()
-    ) { uri: Uri? -> handleSpreadsheetImportUri(uri) }
+        if (hasSystemHandler) {
+            builtInPickerMode = mode
+            val baseIntent = if (openDocIntent.resolveActivity(pm) != null) openDocIntent else getContentIntent
+            val chooser = Intent.createChooser(baseIntent, mode.title)
+            val launched = runCatching {
+                genericActivityResultLauncher.launch(chooser)
+            }.isSuccess
+            if (!launched) {
+                // System picker failed -> open IronKey's own built-in file browser
+                builtInPickerMode = mode
+            }
+        } else {
+            // No system picker on device (e.g. disabled DocumentsUI) -> open IronKey's built-in file browser!
+            builtInPickerMode = mode
+        }
+    }
 
     LaunchedEffect(Unit) {
         session.refreshInitialState()
@@ -402,7 +440,6 @@ private fun IronKeyRoot(activity: FragmentActivity, app: IronKeyApp) {
                                             localExportLauncher.launch("ironkey_vault.html")
                                         }.isSuccess
                                         if (!launched) {
-                                            // Fallback: write directly into Download/ via MediaStore.Downloads
                                             val fallbackPw = session.consumeSafPassword()
                                             if (fallbackPw != null) {
                                                 busyMessage = "Salvataggio in Download..."
@@ -418,7 +455,7 @@ private fun IronKeyRoot(activity: FragmentActivity, app: IronKeyApp) {
                                                             session.preferences.updateLastSyncTimestamp()
                                                             showDialog(
                                                                 "Salvato nella cartella Download",
-                                                                "Il selettore file di sistema non è disponibile su questo dispositivo, quindi IronKey ha salvato il file auto-apribile direttamente in:\n\n$savedPath"
+                                                                "File auto-apribile salvato in:\n\n$savedPath"
                                                             )
                                                         }.onFailure { err ->
                                                             showDialog(
@@ -436,32 +473,13 @@ private fun IronKeyRoot(activity: FragmentActivity, app: IronKeyApp) {
                                     },
                                     onImportIronKeyFile = { pw ->
                                         session.prepareSafOperation(pw)
-                                        val opened = runCatching {
-                                            importOpenDocLauncher.launch(arrayOf("*/*"))
-                                        }.isSuccess || runCatching {
-                                            importGetContentLauncher.launch("*/*")
-                                        }.isSuccess
-                                        if (!opened) {
-                                            CryptoEngine.wipe(session.consumeSafPassword())
-                                            showDialog(
-                                                "Gestore File Non Trovato",
-                                                "Nessun selettore file di sistema attivo su questo telefono. Installa 'Files di Google' dal Play Store per selezionare i file."
-                                            )
-                                        }
+                                        // Open IronKey's built-in file picker directly so it never fails on phones without DocumentsUI!
+                                        builtInPickerMode = PickerFilterMode.BACKUP
                                     },
                                     onImportExcelOrCsv = {
                                         session.suppressNextAutoLockOnce()
-                                        val opened = runCatching {
-                                            excelOpenDocLauncher.launch(arrayOf("*/*"))
-                                        }.isSuccess || runCatching {
-                                            excelGetContentLauncher.launch("*/*")
-                                        }.isSuccess
-                                        if (!opened) {
-                                            showDialog(
-                                                "Gestore File Non Trovato",
-                                                "Nessun selettore file di sistema attivo su questo telefono. Installa 'Files di Google' dal Play Store per selezionare i file."
-                                            )
-                                        }
+                                        // Open IronKey's built-in file picker directly so it never fails on phones without DocumentsUI!
+                                        builtInPickerMode = PickerFilterMode.SPREADSHEET
                                     },
                                     onRestoreTrash = { id ->
                                         scope.launch(Dispatchers.IO) {
@@ -565,6 +583,28 @@ private fun IronKeyRoot(activity: FragmentActivity, app: IronKeyApp) {
                                 }
                             )
                         }
+                    }
+
+                    // Built-in In-App File Browser Dialog (works on all phones even without DocumentsUI)
+                    val activePicker = builtInPickerMode
+                    if (activePicker != null) {
+                        BuiltInFilePickerDialog(
+                            mode = activePicker,
+                            onFileSelected = { selectedUri ->
+                                builtInPickerMode = null
+                                if (activePicker == PickerFilterMode.BACKUP) {
+                                    handleBackupImportUri(selectedUri)
+                                } else {
+                                    handleSpreadsheetImportUri(selectedUri)
+                                }
+                            },
+                            onDismiss = {
+                                if (activePicker == PickerFilterMode.BACKUP) {
+                                    CryptoEngine.wipe(session.consumeSafPassword())
+                                }
+                                builtInPickerMode = null
+                            }
+                        )
                     }
 
                     if (busyMessage != null) {

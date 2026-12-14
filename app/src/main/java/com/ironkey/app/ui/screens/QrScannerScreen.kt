@@ -1,9 +1,11 @@
 package com.ironkey.app.ui.screens
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.CameraSelector
@@ -18,8 +20,10 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Keyboard
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -27,9 +31,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.BinaryBitmap
 import com.google.zxing.DecodeHintType
@@ -57,15 +65,53 @@ fun QrScannerScreen(
             ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
         )
     }
+    var permissionDeniedBySystem by remember { mutableStateOf(false) }
     var cameraError by remember { mutableStateOf<String?>(null) }
     var statusError by remember { mutableStateOf<String?>(null) }
     var showManualDialog by remember { mutableStateOf(false) }
     val scannedFlag = remember { AtomicBoolean(false) }
 
+    // Re-check permission automatically whenever user returns from Android App Settings
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                val grantedNow = ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.CAMERA
+                ) == PackageManager.PERMISSION_GRANTED
+                hasPermission = grantedNow
+                if (grantedNow) {
+                    permissionDeniedBySystem = false
+                    cameraError = null
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
+
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
         hasPermission = granted
+        if (!granted) {
+            permissionDeniedBySystem = true
+        }
+    }
+
+    fun openAppSettings() {
+        val appDetailsIntent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+            data = Uri.fromParts("package", context.packageName, null)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        runCatching { context.startActivity(appDetailsIntent) }
+            .onFailure {
+                runCatching {
+                    context.startActivity(Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                }
+            }
     }
 
     val imagePickerLauncher = rememberLauncherForActivityResult(
@@ -114,6 +160,7 @@ fun QrScannerScreen(
     LaunchedEffect(Unit) {
         if (!hasPermission) {
             runCatching { permissionLauncher.launch(Manifest.permission.CAMERA) }
+                .onFailure { permissionDeniedBySystem = true }
         }
     }
 
@@ -185,7 +232,6 @@ fun QrScannerScreen(
                                                         }
                                                     }
                                                 } catch (_: Throwable) {
-                                                    // Ignore single-frame decode errors
                                                 } finally {
                                                     runCatching { reader.reset() }
                                                     runCatching { imageProxy.close() }
@@ -224,19 +270,52 @@ fun QrScannerScreen(
             } else {
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    modifier = Modifier.padding(24.dp)
+                    modifier = Modifier
+                        .padding(horizontal = 24.dp)
+                        .padding(bottom = 96.dp)
                 ) {
-                    Text(
-                        text = cameraError ?: "Permesso fotocamera non concesso.",
-                        style = MaterialTheme.typography.bodyMedium
+                    Icon(
+                        imageVector = Icons.Rounded.CameraAlt,
+                        contentDescription = null,
+                        tint = IronColors.CyanAccent,
+                        modifier = Modifier.size(48.dp)
                     )
                     Spacer(Modifier.height(12.dp))
-                    if (!hasPermission) {
-                        Button(onClick = {
+                    Text(
+                        text = cameraError ?: "Permesso Fotocamera Non Concesso",
+                        style = MaterialTheme.typography.titleMedium,
+                        textAlign = TextAlign.Center
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        text = if (permissionDeniedBySystem) {
+                            "Android ha bloccato il popup automatico dei permessi. Tocca 'Apri Impostazioni App' qui sotto, vai su Autorizzazioni -> Fotocamera -> Consenti e torna indietro."
+                        } else {
+                            "Concedi l'accesso alla fotocamera per inquadrare il QR Code 2FA, oppure usa i tasti in basso."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        textAlign = TextAlign.Center
+                    )
+                    Spacer(Modifier.height(16.dp))
+                    Button(
+                        onClick = { openAppSettings() },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Icon(Icons.Rounded.Settings, contentDescription = null)
+                        Spacer(Modifier.width(8.dp))
+                        Text("Apri Impostazioni App (Permessi)", fontWeight = FontWeight.Bold)
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedButton(
+                        onClick = {
                             runCatching { permissionLauncher.launch(Manifest.permission.CAMERA) }
-                        }) {
-                            Text("Concedi Fotocamera")
-                        }
+                                .onFailure { openAppSettings() }
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Text("Riprova Richiesta Popup", color = IronColors.CyanAccent)
                     }
                 }
             }
@@ -245,7 +324,7 @@ fun QrScannerScreen(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
-                    .background(Color.Black.copy(alpha = 0.78f))
+                    .background(Color.Black.copy(alpha = 0.85f))
                     .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
@@ -260,7 +339,8 @@ fun QrScannerScreen(
                     OutlinedButton(
                         onClick = {
                             statusError = null
-                            runCatching { imagePickerLauncher.launch("image/*") }.onFailure { statusError = "Nessuna galleria disponibile sul dispositivo" }
+                            runCatching { imagePickerLauncher.launch("image/*") }
+                                .onFailure { statusError = "Galleria non disponibile: usa 'Chiave Manuale'" }
                         },
                         modifier = Modifier.weight(1f),
                         shape = RoundedCornerShape(10.dp)

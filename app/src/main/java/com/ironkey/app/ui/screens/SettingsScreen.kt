@@ -202,7 +202,7 @@ fun SettingsScreen(
                 ) {
                     Icon(Icons.Rounded.UploadFile, contentDescription = null, tint = IronColors.Emerald)
                     Spacer(Modifier.width(8.dp))
-                    Text("Seleziona File Excel / CSV", color = IronColors.Emerald)
+                    Text("Sfoglia File Excel / CSV", color = IronColors.Emerald)
                 }
             }
         }
