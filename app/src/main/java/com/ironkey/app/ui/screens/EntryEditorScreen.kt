@@ -19,18 +19,18 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import com.ironkey.app.data.EntryType
 import com.ironkey.app.data.VaultEntry
-import com.ironkey.app.security.PasswordGenerator
 import com.ironkey.app.ui.components.CategoryFolderSelector
 import com.ironkey.app.ui.theme.IronColors
+import java.security.SecureRandom
 
-private fun createStrongRandomPassword(): String {
-    return PasswordGenerator.generate(
-        length = 20,
-        useUpper = true,
-        useLower = true,
-        useDigits = true,
-        useSymbols = true
-    )
+private fun buildRandomVaultPassword(length: Int = 20): String {
+    val alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#%^&*-_=+"
+    val rng = SecureRandom()
+    val sb = StringBuilder(length)
+    for (i in 0 until length) {
+        sb.append(alphabet[rng.nextInt(alphabet.length)])
+    }
+    return sb.toString()
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -192,7 +192,7 @@ fun EntryEditorScreen(
                             Row {
                                 IconButton(
                                     onClick = {
-                                        password = createStrongRandomPassword()
+                                        password = buildRandomVaultPassword(20)
                                         showPassword = true
                                     }
                                 ) {
