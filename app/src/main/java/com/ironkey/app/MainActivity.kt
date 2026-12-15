@@ -110,6 +110,7 @@ private fun IronKeyRoot(activity: FragmentActivity, app: IronKeyApp) {
     val session = app.session
     val categoryStore = remember { VaultCategoryStore(activity) }
     val customFolders by categoryStore.customFoldersFlow.collectAsState(initial = emptySet())
+    val deletedFolders by categoryStore.deletedFoldersFlow.collectAsState(initial = emptySet())
     val vaultState by session.state.collectAsState()
     val config by session.preferences.configFlow.collectAsState(initial = null)
     val scope = rememberCoroutineScope()
@@ -368,11 +369,26 @@ private fun IronKeyRoot(activity: FragmentActivity, app: IronKeyApp) {
             var scannedTotpIssuer by remember { mutableStateOf<String?>(null) }
 
             val clipboardClearSec = config?.clipboardClearSeconds ?: 30
-            val availableFolders = remember(customFolders, entries) {
+            val availableFolders = remember(customFolders, deletedFolders, entries) {
                 val combined = linkedSetOf<String>()
-                for (df in VaultCategoryStore.DEFAULT_FOLDERS) combined.add(df)
-                for (cf in customFolders) if (cf.isNotBlank()) combined.add(cf.trim())
-                for (e in entries) if (e.category.isNotBlank()) combined.add(e.category.trim())
+                for (df in VaultCategoryStore.DEFAULT_FOLDERS) {
+                    if (deletedFolders.none { it.equals(df, ignoreCase = true) }) {
+                        combined.add(df)
+                    }
+                }
+                for (cf in customFolders) {
+                    val trimmed = cf.trim()
+                    if (trimmed.isNotBlank() && deletedFolders.none { it.equals(trimmed, ignoreCase = true) }) {
+                        combined.add(trimmed)
+                    }
+                }
+                for (e in entries) {
+                    val c = e.category.trim()
+                    if (c.isNotBlank() && deletedFolders.none { it.equals(c, ignoreCase = true) }) {
+                        combined.add(c)
+                    }
+                }
+                if (combined.isEmpty()) combined.add("Generale")
                 combined.toList()
             }
 
@@ -418,6 +434,36 @@ private fun IronKeyRoot(activity: FragmentActivity, app: IronKeyApp) {
                                     onCreateFolder = { folderName ->
                                         scope.launch(Dispatchers.IO) {
                                             categoryStore.createFolder(folderName)
+                                        }
+                                    },
+                                    onRenameFolder = { oldName, newName ->
+                                        scope.launch(Dispatchers.IO) {
+                                            val updatedName = categoryStore.renameFolder(oldName, newName) ?: return@launch
+                                            val currentAll = dao.getAllActiveEntries()
+                                            val now = System.currentTimeMillis()
+                                            val moved = currentAll.filter {
+                                                it.category.trim().equals(oldName.trim(), ignoreCase = true)
+                                            }.map {
+                                                it.copy(category = updatedName, updatedAt = now)
+                                            }
+                                            if (moved.isNotEmpty()) {
+                                                runCatching { dao.upsertAll(moved) }
+                                            }
+                                        }
+                                    },
+                                    onDeleteFolder = { folderName ->
+                                        scope.launch(Dispatchers.IO) {
+                                            categoryStore.deleteFolder(folderName)
+                                            val currentAll = dao.getAllActiveEntries()
+                                            val now = System.currentTimeMillis()
+                                            val reassigned = currentAll.filter {
+                                                it.category.trim().equals(folderName.trim(), ignoreCase = true)
+                                            }.map {
+                                                it.copy(category = "Generale", updatedAt = now)
+                                            }
+                                            if (reassigned.isNotEmpty()) {
+                                                runCatching { dao.upsertAll(reassigned) }
+                                            }
                                         }
                                     },
                                     onAssignEntryFolder = { entry, targetFolder ->

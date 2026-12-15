@@ -25,16 +25,25 @@ class VaultCategoryStore(private val context: Context) {
             "Excel"
         )
         private val CUSTOM_FOLDERS_KEY = stringSetPreferencesKey("custom_folders_set")
+        private val DELETED_FOLDERS_KEY = stringSetPreferencesKey("deleted_folders_set")
     }
 
     val customFoldersFlow: Flow<Set<String>> = context.categoryDataStore.data.map { prefs ->
         prefs[CUSTOM_FOLDERS_KEY]?.map { it.trim() }?.filter { it.isNotBlank() }?.toSet() ?: emptySet()
     }
 
+    val deletedFoldersFlow: Flow<Set<String>> = context.categoryDataStore.data.map { prefs ->
+        prefs[DELETED_FOLDERS_KEY]?.map { it.trim() }?.filter { it.isNotBlank() }?.toSet() ?: emptySet()
+    }
+
     suspend fun createFolder(rawName: String): String? {
         val cleaned = rawName.trim().replace(Regex("\\s+"), " ")
         if (cleaned.isBlank()) return null
         context.categoryDataStore.edit { prefs ->
+            val deleted = prefs[DELETED_FOLDERS_KEY]?.toMutableSet() ?: mutableSetOf()
+            deleted.removeAll { it.equals(cleaned, ignoreCase = true) }
+            prefs[DELETED_FOLDERS_KEY] = deleted
+
             val current = prefs[CUSTOM_FOLDERS_KEY]?.toMutableSet() ?: mutableSetOf()
             val existingCase = current.firstOrNull { it.equals(cleaned, ignoreCase = true) }
             if (existingCase == null && DEFAULT_FOLDERS.none { it.equals(cleaned, ignoreCase = true) }) {
@@ -43,5 +52,48 @@ class VaultCategoryStore(private val context: Context) {
             }
         }
         return cleaned
+    }
+
+    suspend fun renameFolder(oldName: String, rawNewName: String): String? {
+        val oldTrim = oldName.trim()
+        val newCleaned = rawNewName.trim().replace(Regex("\\s+"), " ")
+        if (oldTrim.isBlank() || newCleaned.isBlank()) return null
+
+        context.categoryDataStore.edit { prefs ->
+            val current = prefs[CUSTOM_FOLDERS_KEY]?.toMutableSet() ?: mutableSetOf()
+            current.removeAll { it.equals(oldTrim, ignoreCase = true) }
+
+            val deleted = prefs[DELETED_FOLDERS_KEY]?.toMutableSet() ?: mutableSetOf()
+            deleted.removeAll { it.equals(newCleaned, ignoreCase = true) }
+            if (DEFAULT_FOLDERS.any { it.equals(oldTrim, ignoreCase = true) } &&
+                !oldTrim.equals(newCleaned, ignoreCase = true)
+            ) {
+                deleted.add(oldTrim)
+            }
+
+            if (DEFAULT_FOLDERS.none { it.equals(newCleaned, ignoreCase = true) } &&
+                current.none { it.equals(newCleaned, ignoreCase = true) }
+            ) {
+                current.add(newCleaned)
+            }
+
+            prefs[CUSTOM_FOLDERS_KEY] = current
+            prefs[DELETED_FOLDERS_KEY] = deleted
+        }
+        return newCleaned
+    }
+
+    suspend fun deleteFolder(folderName: String) {
+        val target = folderName.trim()
+        if (target.isBlank()) return
+        context.categoryDataStore.edit { prefs ->
+            val current = prefs[CUSTOM_FOLDERS_KEY]?.toMutableSet() ?: mutableSetOf()
+            current.removeAll { it.equals(target, ignoreCase = true) }
+            prefs[CUSTOM_FOLDERS_KEY] = current
+
+            val deleted = prefs[DELETED_FOLDERS_KEY]?.toMutableSet() ?: mutableSetOf()
+            deleted.add(target)
+            prefs[DELETED_FOLDERS_KEY] = deleted
+        }
     }
 }

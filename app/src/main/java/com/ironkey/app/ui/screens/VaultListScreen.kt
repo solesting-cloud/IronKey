@@ -27,6 +27,8 @@ fun VaultListScreen(
     entries: List<VaultEntry>,
     availableFolders: List<String> = emptyList(),
     onCreateFolder: (String) -> Unit = {},
+    onRenameFolder: (String, String) -> Unit = { _, _ -> },
+    onDeleteFolder: (String) -> Unit = {},
     onAssignEntryFolder: (VaultEntry, String) -> Unit = { _, _ -> },
     clipboardClearSeconds: Int,
     onSelectEntry: (VaultEntry) -> Unit,
@@ -37,9 +39,16 @@ fun VaultListScreen(
     val context = LocalContext.current
     var query by remember { mutableStateOf("") }
     var selectedFolderFilter by remember { mutableStateOf("Tutte") }
+
     var showNewFolderDialog by remember { mutableStateOf(false) }
     var newFolderInput by remember { mutableStateOf("") }
     var folderError by remember { mutableStateOf<String?>(null) }
+
+    var folderToRename by remember { mutableStateOf<String?>(null) }
+    var renameFolderInput by remember { mutableStateOf("") }
+    var renameError by remember { mutableStateOf<String?>(null) }
+
+    var folderToDelete by remember { mutableStateOf<String?>(null) }
     var entryToMoveFolder by remember { mutableStateOf<VaultEntry?>(null) }
 
     val folderTabs = remember(entries, availableFolders) {
@@ -172,13 +181,66 @@ fun VaultListScreen(
                 }
             }
 
+            // Action bar for the currently selected folder (Rename / Delete)
+            if (selectedFolderFilter != "Tutte") {
+                val countInFolder = entries.count {
+                    it.category.trim().equals(selectedFolderFilter.trim(), ignoreCase = true)
+                }
+                val canDeleteThisFolder = !selectedFolderFilter.equals("Generale", ignoreCase = true)
+                Surface(
+                    color = IronColors.Carbon,
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Cartella '$selectedFolderFilter' ($countInFolder elementi)",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = IronColors.Ivory,
+                            modifier = Modifier.weight(1f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            TextButton(
+                                onClick = {
+                                    folderToRename = selectedFolderFilter
+                                    renameFolderInput = selectedFolderFilter
+                                    renameError = null
+                                },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                            ) {
+                                Icon(Icons.Rounded.Edit, contentDescription = null, tint = IronColors.CyanAccent, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Rinomina", color = IronColors.CyanAccent, style = MaterialTheme.typography.labelLarge)
+                            }
+                            if (canDeleteThisFolder) {
+                                TextButton(
+                                    onClick = { folderToDelete = selectedFolderFilter },
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                                ) {
+                                    Icon(Icons.Rounded.DeleteOutline, contentDescription = null, tint = IronColors.Crimson, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Elimina", color = IronColors.Crimson, style = MaterialTheme.typography.labelLarge)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             if (filtered.isEmpty()) {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text(
                             text = if (selectedFolderFilter == "Tutte") {
                                 "Nessun elemento nel vault. Tocca + per aggiungere una credenziale."
-
                             } else {
                                 "Nessuna credenziale nella cartella '$selectedFolderFilter'."
                             },
@@ -269,7 +331,7 @@ fun VaultListScreen(
                                                 value = item.password,
                                                 clearAfterSeconds = clipboardClearSeconds
                                             )
-                                                onShowMessage("Password copiata (auto-pulizia ${clipboardClearSeconds}s)")
+                                            onShowMessage("Password copiata (auto-pulizia ${clipboardClearSeconds}s)")
                                         }
                                     ) {
                                         Icon(Icons.Rounded.ContentCopy, contentDescription = "Copia password", tint = IronColors.Ivory)
@@ -324,6 +386,90 @@ fun VaultListScreen(
             },
             dismissButton = {
                 TextButton(onClick = { showNewFolderDialog = false }) { Text("Annulla") }
+            }
+        )
+    }
+
+    val targetRename = folderToRename
+    if (targetRename != null) {
+        AlertDialog(
+            onDismissRequest = { folderToRename = null },
+            title = { Text("Rinomina Cartella") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "Tutte le credenziali presenti in '$targetRename' rimarranno salvate e verranno raggruppate sotto il nuovo nome.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    OutlinedTextField(
+                        value = renameFolderInput,
+                        onValueChange = { renameFolderInput = it; renameError = null },
+                        label = { Text("Nuovo nome cartella") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    if (renameError != null) {
+                        Text(renameError!!, color = IronColors.Crimson, style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val cleaned = renameFolderInput.trim().replace(Regex("\\s+"), " ")
+                        if (cleaned.isEmpty()) {
+                            renameError = "Inserisci un nome valido"
+                            return@TextButton
+                        }
+                        folderToRename = null
+                        if (!cleaned.equals(targetRename, ignoreCase = true)) {
+                            onRenameFolder(targetRename, cleaned)
+                            selectedFolderFilter = cleaned
+                            onShowMessage("Cartella rinominata in '$cleaned'")
+                        }
+                    }
+                ) {
+                    Text("SALVA", color = IronColors.CyanAccent, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { folderToRename = null }) { Text("Annulla") }
+            }
+        )
+    }
+
+    val targetDelete = folderToDelete
+    if (targetDelete != null) {
+        val affectedCount = entries.count {
+            it.category.trim().equals(targetDelete.trim(), ignoreCase = true)
+        }
+        AlertDialog(
+            onDismissRequest = { folderToDelete = null },
+            title = { Text("Elimina Cartella '$targetDelete'?") },
+            text = {
+                Text(
+                    if (affectedCount > 0) {
+                        "La cartella verrà eliminata, ma le $affectedCount credenziali al suo interno NON andranno perse: verranno spostate automaticamente nella cartella 'Generale'."
+                    } else {
+                        "Vuoi eliminare questa cartella dall'elenco?"
+                    },
+                    style = MaterialTheme.typography.bodySmall
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        folderToDelete = null
+                        onDeleteFolder(targetDelete)
+                        selectedFolderFilter = "Tutte"
+                        onShowMessage("Cartella '$targetDelete' eliminata")
+                    }
+                ) {
+                    Text("ELIMINA", color = IronColors.Crimson, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { folderToDelete = null }) { Text("Annulla") }
             }
         )
     }
