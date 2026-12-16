@@ -3,6 +3,7 @@ package com.ironkey.app.ui.screens
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -15,6 +16,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.ironkey.app.data.ExpiryStatus
+import com.ironkey.app.data.ExtraFieldsCodec
 import com.ironkey.app.data.VaultEntry
 import com.ironkey.app.security.ClipboardHelper
 import com.ironkey.app.security.TotpGenerator
@@ -29,6 +32,7 @@ fun EntryDetailScreen(
     clipboardClearSeconds: Int,
     onBack: () -> Unit,
     onEdit: () -> Unit,
+    onDuplicate: (VaultEntry) -> Unit = {},
     onToggleFavorite: () -> Unit,
     onMoveToTrash: () -> Unit,
     onShowMessage: (String) -> Unit
@@ -36,7 +40,19 @@ fun EntryDetailScreen(
     val context = LocalContext.current
     var showLoginSecret by remember { mutableStateOf(false) }
     var showCardSecret by remember { mutableStateOf(false) }
+    var showCustomSecret by remember { mutableStateOf(false) }
+    var showHistory by remember { mutableStateOf(false) }
     var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+
+    val parsedNotes = remember(entry.notes) {
+        ExtraFieldsCodec.parseNotesAndCustomFields(entry.notes)
+    }
+    val passwordHistory = remember(entry.passwordHistoryJson) {
+        ExtraFieldsCodec.parsePasswordHistory(entry.passwordHistoryJson)
+    }
+    val cardExpiryCheck = remember(entry.cardExpiry) {
+        ExtraFieldsCodec.checkCardExpiry(entry.cardExpiry)
+    }
 
     val hasLoginData = entry.username.isNotBlank() ||
         entry.password.isNotBlank() ||
@@ -49,7 +65,7 @@ fun EntryDetailScreen(
         entry.cardPin.isNotBlank()
     val hasIdentityData = entry.documentNumber.isNotBlank() ||
         (!hasCardData && entry.cardHolder.isNotBlank())
-    val hasNoteData = entry.notes.isNotBlank()
+    val hasNoteData = parsedNotes.plainNotes.isNotBlank() || parsedNotes.customFields.isNotEmpty()
 
     var selectedSection by remember { mutableStateOf("ALL") }
 
@@ -91,6 +107,9 @@ fun EntryDetailScreen(
                             tint = if (entry.isFavorite) IronColors.Amber else IronColors.Steel
                         )
                     }
+                    IconButton(onClick = { onDuplicate(entry) }) {
+                        Icon(Icons.Rounded.FileCopy, contentDescription = "Duplica voce", tint = IronColors.Ivory)
+                    }
                     IconButton(onClick = onEdit) {
                         Icon(Icons.Rounded.Edit, contentDescription = "Modifica", tint = IronColors.CyanAccent)
                     }
@@ -109,6 +128,32 @@ fun EntryDetailScreen(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+            if (cardExpiryCheck.status == ExpiryStatus.EXPIRED || cardExpiryCheck.status == ExpiryStatus.EXPIRING_SOON) {
+                Surface(
+                    color = if (cardExpiryCheck.status == ExpiryStatus.EXPIRED) IronColors.Crimson.copy(alpha = 0.2f) else IronColors.Amber.copy(alpha = 0.2f),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            Icons.Rounded.WarningAmber,
+                            contentDescription = null,
+                            tint = if (cardExpiryCheck.status == ExpiryStatus.EXPIRED) IronColors.Crimson else IronColors.Amber
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = cardExpiryCheck.message,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (cardExpiryCheck.status == ExpiryStatus.EXPIRED) IronColors.Crimson else IronColors.Amber,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+            }
+
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -170,7 +215,7 @@ fun EntryDetailScreen(
                 )
             }
 
-            // 1. LOGIN & 2FA SECTION
+            // 1. LOGIN & 2FA SECTION + PASSWORD HISTORY
             val showLoginCard = when (selectedSection) {
                 "ALL" -> hasLoginData || (!hasCardData && !hasIdentityData && !hasNoteData)
                 "LOGIN" -> true
@@ -256,6 +301,32 @@ fun EntryDetailScreen(
                             }
                         }
 
+                        if (passwordHistory.isNotEmpty()) {
+                            HorizontalDivider(color = IronColors.TitaniumBorder)
+                            TextButton(
+                                onClick = { showHistory = !showHistory },
+                                contentPadding = PaddingValues(0.dp)
+                            ) {
+                                Icon(Icons.Rounded.History, contentDescription = null, tint = IronColors.Amber, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = if (showHistory) "Nascondi cronologia password (${passwordHistory.size})"
+                                    else "Cronologia password precedenti (${passwordHistory.size})",
+                                    color = IronColors.Amber
+                                )
+                            }
+                            if (showHistory) {
+                                passwordHistory.forEach { hist ->
+                                    DetailRow(
+                                        label = "Precedente · " + ExtraFieldsCodec.formatTimestamp(hist.timestamp),
+                                        value = if (showLoginSecret) hist.password else "••••••••••••",
+                                        monospace = true,
+                                        onCopy = { copyVal("Password precedente", hist.password) }
+                                    )
+                                }
+                            }
+                        }
+
                         if (!hasLoginData) {
                             Text(
                                 "Nessun dato di login salvato su questa voce. Puoi aggiungerli in Modifica.",
@@ -267,7 +338,7 @@ fun EntryDetailScreen(
                 }
             }
 
-            // 2. CARTA SECTION (with its own eye icon in header + per-field toggle)
+            // 2. CARTA SECTION
             val showCardSection = when (selectedSection) {
                 "ALL" -> hasCardData
                 "CARD" -> true
@@ -402,7 +473,7 @@ fun EntryDetailScreen(
                 }
             }
 
-            // 4. NOTA SICURA SECTION
+            // 4. NOTA SICURA & CAMPI PERSONALIZZATI SECTION
             val showNoteSection = when (selectedSection) {
                 "ALL" -> hasNoteData
                 "NOTE" -> true
@@ -411,25 +482,50 @@ fun EntryDetailScreen(
             if (showNoteSection) {
                 IronCard(modifier = Modifier.fillMaxWidth()) {
                     Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Rounded.Description, contentDescription = null, tint = IronColors.CyanAccent, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(8.dp))
-                            Text("Nota Sicura", style = MaterialTheme.typography.titleMedium, color = IronColors.CyanAccent)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Rounded.Description, contentDescription = null, tint = IronColors.CyanAccent, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text("Nota Sicura & Campi Extra", style = MaterialTheme.typography.titleMedium, color = IronColors.CyanAccent)
+                            }
+                            if (parsedNotes.customFields.any { it.isSecret }) {
+                                IconButton(onClick = { showCustomSecret = !showCustomSecret }) {
+                                    Icon(
+                                        imageVector = if (showCustomSecret) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                        contentDescription = "Mostra/Nascondi campi extra",
+                                        tint = IronColors.CyanAccent
+                                    )
+                                }
+                            }
                         }
 
-                        if (entry.notes.isNotBlank()) {
-                            Text(entry.notes, style = MaterialTheme.typography.bodyMedium)
+                        for (cf in parsedNotes.customFields) {
+                            val displayVal = if (cf.isSecret && !showCustomSecret) "••••••••••••" else cf.value
+                            DetailRow(
+                                label = cf.label,
+                                value = displayVal,
+                                monospace = cf.isSecret,
+                                onCopy = { copyVal(cf.label, cf.value) }
+                            )
+                        }
+
+                        if (parsedNotes.plainNotes.isNotBlank()) {
+                            Text(parsedNotes.plainNotes, style = MaterialTheme.typography.bodyMedium)
                             TextButton(
-                                onClick = { copyVal("Nota Sicura", entry.notes) },
+                                onClick = { copyVal("Nota Sicura", parsedNotes.plainNotes) },
                                 contentPadding = PaddingValues(0.dp)
                             ) {
                                 Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(6.dp))
                                 Text("Copia Nota")
                             }
-                        } else {
+                        } else if (parsedNotes.customFields.isEmpty()) {
                             Text(
-                                "Nessuna nota salvata su questa voce. Puoi aggiungerla in Modifica.",
+                                "Nessuna nota o campo extra salvato su questa voce.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = IronColors.Steel
                             )

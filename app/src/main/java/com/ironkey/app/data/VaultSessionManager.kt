@@ -2,6 +2,7 @@ package com.ironkey.app.data
 
 import android.content.Context
 import android.net.Uri
+import com.ironkey.app.security.BackupManager
 import com.ironkey.app.security.CryptoEngine
 import com.ironkey.app.security.VaultPreferences
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -25,6 +26,19 @@ class VaultSessionManager(private val context: Context) {
 
     private val _incomingImportUri = MutableStateFlow<Uri?>(null)
     val incomingImportUri: StateFlow<Uri?> = _incomingImportUri.asStateFlow()
+
+    private val _openGeneratorOnStart = MutableStateFlow(false)
+    val openGeneratorOnStart: StateFlow<Boolean> = _openGeneratorOnStart.asStateFlow()
+
+    fun requestOpenGenerator() {
+        _openGeneratorOnStart.value = true
+    }
+
+    fun consumeOpenGenerator(): Boolean {
+        val v = _openGeneratorOnStart.value
+        _openGeneratorOnStart.value = false
+        return v
+    }
 
     fun setIncomingImportUri(uri: Uri?) {
         _incomingImportUri.value = uri
@@ -89,10 +103,6 @@ class VaultSessionManager(private val context: Context) {
         }
     }
 
-    /**
-     * Retrieves the vault Master Password when the vault is UNLOCKED (even if unlocked via fingerprint),
-     * so export dialogs can pre-fill it by default.
-     */
     suspend fun getUnlockedMasterPassword(): String {
         val dek = currentDek ?: return ""
         val cfg = preferences.getConfig()
@@ -155,6 +165,43 @@ class VaultSessionManager(private val context: Context) {
         }
     }
 
+    suspend fun setQuickPin(pin: CharArray): Result<Unit> = runCatching {
+        val dek = currentDek ?: error("Vault bloccato")
+        require(pin.size == 6 && pin.all { it.isDigit() }) { "Il PIN deve essere di 6 cifre" }
+        val salt = CryptoEngine.randomBytes(16)
+        val kek = CryptoEngine.deriveKeyPbkdf2(pin, salt, 120_000)
+        try {
+            val wrapped = CryptoEngine.encryptAesGcm(dek, kek)
+            preferences.savePinSlot(
+                saltB64 = CryptoEngine.toBase64(salt),
+                wrappedDekB64 = CryptoEngine.toBase64(wrapped.ciphertext),
+                ivB64 = CryptoEngine.toBase64(wrapped.iv)
+            )
+        } finally {
+            CryptoEngine.wipe(kek)
+            CryptoEngine.wipe(pin)
+        }
+    }
+
+    suspend fun unlockWithQuickPin(pin: CharArray): Result<Unit> = runCatching {
+        val cfg = preferences.getConfig()
+        require(cfg.pinEnabled) { "PIN rapido non attivo" }
+        val salt = CryptoEngine.fromBase64(cfg.pinSaltB64 ?: error("Slot PIN mancante"))
+        val wrappedDek = CryptoEngine.fromBase64(cfg.pinWrappedDekB64 ?: error("DEK PIN mancante"))
+        val iv = CryptoEngine.fromBase64(cfg.pinWrappedIvB64 ?: error("IV PIN mancante"))
+
+        val kek = CryptoEngine.deriveKeyPbkdf2(pin, salt, 120_000)
+        val dek = try {
+            CryptoEngine.decryptAesGcm(wrappedDek, iv, kek)
+        } catch (_: Exception) {
+            error("PIN rapido errato")
+        } finally {
+            CryptoEngine.wipe(kek)
+            CryptoEngine.wipe(pin)
+        }
+        openDatabaseWithDek(dek)
+    }
+
     suspend fun enableBiometricsWithCipher(authenticatedCipher: Cipher): Result<Unit> = runCatching {
         val dek = currentDek ?: error("Vault bloccato")
         val wrapped = authenticatedCipher.doFinal(dek)
@@ -202,6 +249,24 @@ class VaultSessionManager(private val context: Context) {
             CryptoEngine.wipe(newKek)
             CryptoEngine.wipe(newPassword)
             CryptoEngine.wipe(dek)
+        }
+    }
+
+    suspend fun triggerSilentAutoBackupIfEnabled() {
+        val cfg = preferences.getConfig()
+        if (!cfg.autoBackupEnabled) return
+        val activeDao = dao() ?: return
+        val masterPwStr = getUnlockedMasterPassword()
+        if (masterPwStr.isBlank()) return
+        val pwChars = masterPwStr.toCharArray()
+        try {
+            val all = activeDao.getAllActiveEntries()
+            if (all.isNotEmpty()) {
+                BackupManager.exportAutoBackupToDownloads(context, all, pwChars)
+                preferences.updateLastSyncTimestamp()
+            }
+        } finally {
+            CryptoEngine.wipe(pwChars)
         }
     }
 

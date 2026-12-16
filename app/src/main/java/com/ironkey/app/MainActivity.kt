@@ -25,11 +25,12 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import androidx.fragment.app.FragmentActivity
 import com.ironkey.app.data.EntryType
-import com.ironkey.app.data.VaultEntry
 import com.ironkey.app.data.VaultCategoryStore
+import com.ironkey.app.data.VaultEntry
 import com.ironkey.app.data.VaultState
 import com.ironkey.app.security.BackupManager
 import com.ironkey.app.security.CryptoEngine
+import com.ironkey.app.service.IronKeyQuickTileService
 import com.ironkey.app.ui.components.BuiltInFilePickerDialog
 import com.ironkey.app.ui.components.PickerFilterMode
 import com.ironkey.app.ui.screens.*
@@ -70,6 +71,10 @@ class MainActivity : FragmentActivity() {
 
     private fun captureIncomingIntent(intent: Intent?, app: IronKeyApp) {
         if (intent == null) return
+        if (intent.action == IronKeyQuickTileService.ACTION_OPEN_IRONKEY_QUICK) {
+            app.session.requestOpenGenerator()
+            return
+        }
         val uri: Uri? = when (intent.action) {
             Intent.ACTION_SEND -> {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -122,8 +127,8 @@ private fun IronKeyRoot(activity: FragmentActivity, app: IronKeyApp) {
     var statusDialogTitle by remember { mutableStateOf<String?>(null) }
     var statusDialogBody by remember { mutableStateOf<String?>(null) }
     var builtInPickerMode by remember { mutableStateOf<PickerFilterMode?>(null) }
+    var pendingLocalExportFolder by remember { mutableStateOf<String?>(null) }
 
-    // State for incoming IronKey backup shared from Google Drive / external app
     var pendingIncomingBackupBytes by remember { mutableStateOf<ByteArray?>(null) }
     var incomingBackupPassword by remember { mutableStateOf("") }
     var showIncomingBackupPw by remember { mutableStateOf(true) }
@@ -137,6 +142,11 @@ private fun IronKeyRoot(activity: FragmentActivity, app: IronKeyApp) {
         scope.launch {
             runCatching { snackbarHostState.showSnackbar(msg) }
         }
+    }
+
+    fun filterEntriesByFolder(all: List<VaultEntry>, folderFilter: String?): List<VaultEntry> {
+        if (folderFilter.isNullOrBlank()) return all
+        return all.filter { it.category.trim().equals(folderFilter.trim(), ignoreCase = true) }
     }
 
     fun handleBackupImportUri(uri: Uri?) {
@@ -157,6 +167,7 @@ private fun IronKeyRoot(activity: FragmentActivity, app: IronKeyApp) {
                     withContext(Dispatchers.IO) {
                         val activeDao = session.dao() ?: error("Vault bloccato")
                         activeDao.upsertAll(imported)
+                        runCatching { session.triggerSilentAutoBackupIfEnabled() }
                     }
                     busyMessage = null
                     showDialog(
@@ -200,11 +211,12 @@ private fun IronKeyRoot(activity: FragmentActivity, app: IronKeyApp) {
                     withContext(Dispatchers.IO) {
                         val activeDao = session.dao() ?: error("Vault bloccato")
                         activeDao.upsertAll(imported)
+                        runCatching { session.triggerSilentAutoBackupIfEnabled() }
                     }
                     busyMessage = null
                     showDialog(
-                        "Importazione Excel Completata",
-                        "Importate ${imported.size} password nel vault (categoria Excel).\n\nPer sicurezza, elimina il vecchio file Excel non cifrato dal telefono o da Drive."
+                        "Importazione Completata",
+                        "Importate ${imported.size} credenziali nel vault (categoria Excel).\n\nPer sicurezza, elimina il vecchio file non cifrato dal telefono o da Drive."
                     )
                 }.onFailure { err ->
                     busyMessage = null
@@ -222,7 +234,7 @@ private fun IronKeyRoot(activity: FragmentActivity, app: IronKeyApp) {
             } catch (t: Throwable) {
                 busyMessage = null
                 showDialog(
-                    "Errore Importazione Excel",
+                    "Errore Importazione",
                     t.message ?: "Errore durante il salvataggio nel database."
                 )
             } finally {
@@ -231,7 +243,6 @@ private fun IronKeyRoot(activity: FragmentActivity, app: IronKeyApp) {
         }
     }
 
-    // Automatically process any file sent from Google Drive ("Invia una copia" / "Apri con") once unlocked
     val incomingUri by session.incomingImportUri.collectAsState()
     LaunchedEffect(vaultState, incomingUri) {
         if (vaultState == VaultState.UNLOCKED && incomingUri != null) {
@@ -260,11 +271,12 @@ private fun IronKeyRoot(activity: FragmentActivity, app: IronKeyApp) {
                             withContext(Dispatchers.IO) {
                                 val activeDao = session.dao() ?: error("Vault bloccato")
                                 activeDao.upsertAll(imported)
+                                runCatching { session.triggerSilentAutoBackupIfEnabled() }
                             }
                             busyMessage = null
                             showDialog(
                                 "Importazione da Google Drive Completata",
-                                "Importate ${imported.size} password nel tuo vault (categoria Excel)."
+                                "Importate ${imported.size} credenziali nel tuo vault."
                             )
                         }.onFailure { err ->
                             busyMessage = null
@@ -278,7 +290,7 @@ private fun IronKeyRoot(activity: FragmentActivity, app: IronKeyApp) {
                     busyMessage = null
                     showDialog(
                         "Timeout Lettura da Drive",
-                        "Google Drive non ha risposto entro 25 secondi. Riprova quando hai connessione attiva."
+                        "Google Drive non ha risposto entro 25 secondi."
                     )
                 } catch (t: Throwable) {
                     busyMessage = null
@@ -297,14 +309,16 @@ private fun IronKeyRoot(activity: FragmentActivity, app: IronKeyApp) {
         ActivityResultContracts.CreateDocument("text/html")
     ) { uri: Uri? ->
         val pw = session.consumeSafPassword()
+        val folderFilter = pendingLocalExportFolder
+        pendingLocalExportFolder = null
         if (uri != null && pw != null) {
             busyMessage = "Cifratura e salvataggio file..."
             activeBusyJob = scope.launch {
                 try {
                     val res = withContext(Dispatchers.IO) {
                         val activeDao = session.dao() ?: error("Vault bloccato")
-                        val all = activeDao.getAllActiveEntries()
-                        BackupManager.exportToUri(activity, uri, all, pw)
+                        val filtered = filterEntriesByFolder(activeDao.getAllActiveEntries(), folderFilter)
+                        BackupManager.exportToUri(activity, uri, filtered, pw)
                     }
                     busyMessage = null
                     res.onSuccess { count ->
@@ -368,6 +382,14 @@ private fun IronKeyRoot(activity: FragmentActivity, app: IronKeyApp) {
             var editingEntryBuffer by remember { mutableStateOf<VaultEntry?>(null) }
             var scannedTotpSecret by remember { mutableStateOf<String?>(null) }
             var scannedTotpIssuer by remember { mutableStateOf<String?>(null) }
+
+            val openGenFlag by session.openGeneratorOnStart.collectAsState()
+            LaunchedEffect(openGenFlag) {
+                if (openGenFlag && session.consumeOpenGenerator()) {
+                    activeScreen = ActiveScreen.Tabs
+                    currentTab = MainTab.GENERATOR
+                }
+            }
 
             val clipboardClearSec = config?.clipboardClearSeconds ?: 30
             val availableFolders = remember(customFolders, deletedFolders, entries) {
@@ -454,7 +476,10 @@ private fun IronKeyRoot(activity: FragmentActivity, app: IronKeyApp) {
                                                 it.copy(category = updatedName, updatedAt = now)
                                             }
                                             if (moved.isNotEmpty()) {
-                                                runCatching { dao.upsertAll(moved) }
+                                                runCatching {
+                                                    dao.upsertAll(moved)
+                                                    session.triggerSilentAutoBackupIfEnabled()
+                                                }
                                             }
                                         }
                                     },
@@ -469,7 +494,10 @@ private fun IronKeyRoot(activity: FragmentActivity, app: IronKeyApp) {
                                                 it.copy(category = "Generale", updatedAt = now)
                                             }
                                             if (reassigned.isNotEmpty()) {
-                                                runCatching { dao.upsertAll(reassigned) }
+                                                runCatching {
+                                                    dao.upsertAll(reassigned)
+                                                    session.triggerSilentAutoBackupIfEnabled()
+                                                }
                                             }
                                         }
                                     },
@@ -483,6 +511,7 @@ private fun IronKeyRoot(activity: FragmentActivity, app: IronKeyApp) {
                                                     )
                                                 )
                                                 categoryStore.setActiveFolder(targetFolder)
+                                                session.triggerSilentAutoBackupIfEnabled()
                                             }
                                         }
                                     },
@@ -519,14 +548,15 @@ private fun IronKeyRoot(activity: FragmentActivity, app: IronKeyApp) {
                                     activity = activity,
                                     session = session,
                                     trashEntries = trashEntries,
-                                    onShareToGoogleDrive = { pw ->
+                                    availableFolders = availableFolders,
+                                    onShareToGoogleDrive = { pw, folderFilter ->
                                         busyMessage = "Creazione ironkey_vault.html..."
                                         activeBusyJob = scope.launch {
                                             try {
                                                 val fileRes = withContext(Dispatchers.IO) {
                                                     val activeDao = session.dao() ?: error("Vault bloccato")
-                                                    val all = activeDao.getAllActiveEntries()
-                                                    BackupManager.exportToCacheFile(activity, all, pw)
+                                                    val filtered = filterEntriesByFolder(activeDao.getAllActiveEntries(), folderFilter)
+                                                    BackupManager.exportToCacheFile(activity, filtered, pw)
                                                 }
                                                 busyMessage = null
                                                 fileRes.onSuccess { cacheFile ->
@@ -564,21 +594,23 @@ private fun IronKeyRoot(activity: FragmentActivity, app: IronKeyApp) {
                                             }
                                         }
                                     },
-                                    onExportLocalFile = { pw ->
+                                    onExportLocalFile = { pw, folderFilter ->
+                                        pendingLocalExportFolder = folderFilter
                                         session.prepareSafOperation(pw)
                                         val launched = runCatching {
                                             localExportLauncher.launch("ironkey_vault.html")
                                         }.isSuccess
                                         if (!launched) {
                                             val fallbackPw = session.consumeSafPassword()
+                                            pendingLocalExportFolder = null
                                             if (fallbackPw != null) {
                                                 busyMessage = "Salvataggio in Download..."
                                                 activeBusyJob = scope.launch {
                                                     try {
                                                         val res = withContext(Dispatchers.IO) {
                                                             val activeDao = session.dao() ?: error("Vault bloccato")
-                                                            val all = activeDao.getAllActiveEntries()
-                                                            BackupManager.exportToDownloads(activity, all, fallbackPw)
+                                                            val filtered = filterEntriesByFolder(activeDao.getAllActiveEntries(), folderFilter)
+                                                            BackupManager.exportToDownloads(activity, filtered, fallbackPw)
                                                         }
                                                         busyMessage = null
                                                         res.onSuccess { savedPath ->
@@ -639,6 +671,23 @@ private fun IronKeyRoot(activity: FragmentActivity, app: IronKeyApp) {
                                         editingEntryBuffer = entry
                                         activeScreen = ActiveScreen.Editor(entry)
                                     },
+                                    onDuplicate = { source ->
+                                        val now = System.currentTimeMillis()
+                                        val copyEntry = source.copy(
+                                            id = java.util.UUID.randomUUID().toString(),
+                                            title = source.title + " (Copia)",
+                                            createdAt = now,
+                                            updatedAt = now
+                                        )
+                                        scope.launch(Dispatchers.IO) {
+                                            runCatching {
+                                                dao.upsert(copyEntry)
+                                                session.triggerSilentAutoBackupIfEnabled()
+                                            }
+                                        }
+                                        activeScreen = ActiveScreen.Tabs
+                                        showMsg("Voce duplicata")
+                                    },
                                     onToggleFavorite = {
                                         scope.launch(Dispatchers.IO) {
                                             runCatching { dao.upsert(entry.copy(isFavorite = !entry.isFavorite)) }
@@ -681,6 +730,7 @@ private fun IronKeyRoot(activity: FragmentActivity, app: IronKeyApp) {
                                         runCatching {
                                             dao.upsert(saved)
                                             categoryStore.setActiveFolder(savedCat)
+                                            session.triggerSilentAutoBackupIfEnabled()
                                         }
                                     }
                                     activeScreen = ActiveScreen.Tabs
@@ -707,7 +757,10 @@ private fun IronKeyRoot(activity: FragmentActivity, app: IronKeyApp) {
                                             category = "2FA"
                                         )
                                         scope.launch(Dispatchers.IO) {
-                                            runCatching { dao.upsert(newEntry) }
+                                            runCatching {
+                                                dao.upsert(newEntry)
+                                                session.triggerSilentAutoBackupIfEnabled()
+                                            }
                                         }
                                         activeScreen = ActiveScreen.Tabs
                                         showMsg("Codice 2FA aggiunto: ${newEntry.title}")
@@ -724,7 +777,6 @@ private fun IronKeyRoot(activity: FragmentActivity, app: IronKeyApp) {
                         }
                     }
 
-                    // Password dialog for incoming IronKey backup shared from Google Drive
                     val incomingBytes = pendingIncomingBackupBytes
                     if (incomingBytes != null) {
                         AlertDialog(
@@ -776,6 +828,7 @@ private fun IronKeyRoot(activity: FragmentActivity, app: IronKeyApp) {
                                                     withContext(Dispatchers.IO) {
                                                         val activeDao = session.dao() ?: error("Vault bloccato")
                                                         activeDao.upsertAll(imported)
+                                                        runCatching { session.triggerSilentAutoBackupIfEnabled() }
                                                     }
                                                     busyMessage = null
                                                     showDialog(

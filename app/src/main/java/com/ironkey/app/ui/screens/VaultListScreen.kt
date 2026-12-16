@@ -17,6 +17,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.ironkey.app.data.EntryType
+import com.ironkey.app.data.ExpiryStatus
+import com.ironkey.app.data.ExtraFieldsCodec
 import com.ironkey.app.data.VaultEntry
 import com.ironkey.app.security.ClipboardHelper
 import com.ironkey.app.ui.components.IronCard
@@ -324,10 +326,20 @@ fun VaultListScreen(
                                         }
                                     }
                                     val sub = item.username.ifBlank { item.url.ifBlank { item.entryType().label } }
+                                    val expCheck = if (item.cardExpiry.isNotBlank()) ExtraFieldsCodec.checkCardExpiry(item.cardExpiry) else null
+                                    val expBadge = when (expCheck?.status) {
+                                        ExpiryStatus.EXPIRED -> " · SCADUTA"
+                                        ExpiryStatus.EXPIRING_SOON -> " · In scadenza"
+                                        else -> ""
+                                    }
                                     Text(
-                                        text = "$sub · " + item.category.trim().ifBlank { "Generale" },
+                                        text = "$sub · " + item.category.trim().ifBlank { "Generale" } + expBadge,
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = IronColors.Steel,
+                                        color = when (expCheck?.status) {
+                                            ExpiryStatus.EXPIRED -> IronColors.Crimson
+                                            ExpiryStatus.EXPIRING_SOON -> IronColors.Amber
+                                            else -> IronColors.Steel
+                                        },
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )

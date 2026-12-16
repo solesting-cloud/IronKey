@@ -20,11 +20,6 @@ import java.nio.charset.CharacterCodingException
 import java.nio.charset.CodingErrorAction
 import java.util.zip.ZipInputStream
 
-/**
- * Generates self-opening encrypted HTML vault files (ironkey_vault.html) that open directly
- * in any PC browser (100% offline via Web Crypto API) without needing any external viewer file,
- * while also supporting round-trip restore into Android and universal Excel/CSV imports.
- */
 object BackupManager {
 
     private const val FORMAT_VERSION = 1
@@ -92,16 +87,12 @@ object BackupManager {
         }
     }
 
-    /**
-     * Builds a single self-contained HTML file with the AES-256-GCM encrypted vault embedded inside.
-     * Double-clicking this file on any PC opens the unlock screen directly in Chrome/Edge (100% offline).
-     */
     fun buildSelfContainedHtmlBytes(
         entries: List<VaultEntry>,
         masterPassword: CharArray
     ): ByteArray {
         val containerJson = buildEncryptedContainerJson(entries, masterPassword)
-        val safeJsonLiteral = containerJson.toString().replace("<", "\u003c")
+        val safeJsonLiteral = containerJson.toString().replace("<", "\\u003c")
 
         val html = """<!DOCTYPE html>
 <html lang="it">
@@ -130,9 +121,9 @@ object BackupManager {
     min-height: 100vh;
     padding: 28px 18px;
   }
-  .container { max-width: 920px; margin: 0 auto; }
+  .container { max-width: 960px; margin: 0 auto; }
   header {
-    display: flex; justify-content: space-between; align-items: center;
+    display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px;
     padding-bottom: 20px; border-bottom: 1px solid var(--border); margin-bottom: 24px;
   }
   .brand { display: flex; align-items: center; gap: 14px; }
@@ -145,30 +136,33 @@ object BackupManager {
   .sub { font-size: 12px; color: var(--steel); }
   .card {
     background: var(--carbon); border: 1px solid var(--border);
-    border-radius: 16px; padding: 22px; margin-bottom: 16px;
+    border-radius: 16px; padding: 20px; margin-bottom: 16px;
   }
-  input[type="password"], input[type="text"] {
+  input[type="password"], input[type="text"], textarea, select {
     width: 100%; background: var(--slate); border: 1px solid var(--border);
-    color: var(--ivory); border-radius: 10px; padding: 12px 14px; font-size: 15px;
-    outline: none;
+    color: var(--ivory); border-radius: 10px; padding: 11px 13px; font-size: 14px;
+    outline: none; font-family: inherit;
   }
-  input:focus { border-color: var(--cyan); }
+  input:focus, textarea:focus, select:focus { border-color: var(--cyan); }
   button {
     background: var(--cyan); color: var(--obsidian); border: none; border-radius: 10px;
-    padding: 12px 18px; font-weight: 700; cursor: pointer; font-size: 14px;
+    padding: 10px 16px; font-weight: 700; cursor: pointer; font-size: 13px;
     white-space: nowrap;
   }
   button.secondary {
     background: var(--slate); color: var(--ivory); border: 1px solid var(--border);
   }
+  button.emerald {
+    background: var(--emerald); color: var(--obsidian);
+  }
   button.danger { background: transparent; color: var(--crimson); border: 1px solid var(--crimson); }
-  .row { display: flex; gap: 10px; align-items: center; margin-top: 14px; }
+  .row { display: flex; gap: 10px; align-items: center; margin-top: 12px; flex-wrap: wrap; }
   .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
   .entry {
     background: var(--carbon); border: 1px solid var(--border);
     border-radius: 14px; padding: 16px; margin-bottom: 12px;
   }
-  .entry-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; gap: 8px; }
+  .entry-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; gap: 8px; flex-wrap: wrap; }
   .tag {
     font-size: 11px; padding: 3px 8px; border-radius: 6px;
     background: var(--cyan-dim); color: var(--cyan); font-weight: 600;
@@ -188,9 +182,18 @@ object BackupManager {
   .toast {
     position: fixed; bottom: 20px; right: 20px; background: var(--emerald);
     color: var(--obsidian); padding: 10px 16px; border-radius: 10px;
-    font-weight: 700; display: none;
+    font-weight: 700; display: none; z-index: 999;
   }
-  .hidden { display: none; }
+  .modal-bg {
+    position: fixed; inset: 0; background: rgba(0,0,0,0.8); display: flex;
+    align-items: center; justify-content: center; padding: 16px; z-index: 900;
+  }
+  .modal-card {
+    background: var(--carbon); border: 1px solid var(--cyan); border-radius: 16px;
+    padding: 20px; width: 100%; max-width: 560px; max-height: 90vh; overflow-y: auto;
+  }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 10px; }
+  .hidden { display: none !important; }
 </style>
 </head>
 <body>
@@ -203,14 +206,18 @@ object BackupManager {
         <div class="sub" id="headerSub">100% Offline · Cifratura AES-256-GCM + PBKDF2-SHA256</div>
       </div>
     </div>
-    <button id="lockBtn" class="danger hidden" onclick="lockVault()">Blocca Vault</button>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;">
+      <button id="addEntryBtn" class="hidden" onclick="openEditorModal(-1)">+ Nuova Voce</button>
+      <button id="exportUpdatedBtn" class="emerald hidden" onclick="downloadUpdatedVaultHtml()">Salva File Aggiornato</button>
+      <button id="lockBtn" class="danger hidden" onclick="lockVault()">Blocca Vault</button>
+    </div>
   </header>
 
   <div id="unlockPanel" class="card">
     <div style="font-size:16px;font-weight:600;margin-bottom:6px;">Sblocca il tuo Archivio IronKey</div>
     <div class="sub">Inserisci la password impostata durante l'esportazione dall'app (di default la Master Password di IronKey).</div>
     <div class="row">
-      <input type="password" id="masterPw" class="mono" placeholder="Password del vault..." autofocus />
+      <input type="password" id="masterPw" class="mono" style="flex:1;" placeholder="Password del vault..." autofocus />
       <button type="button" class="secondary" id="togglePwBtn" onclick="toggleMainPw()">Mostra</button>
       <button type="button" onclick="decryptVault()">SBLOCCA</button>
     </div>
@@ -219,8 +226,9 @@ object BackupManager {
 
   <div id="vaultPanel" class="hidden">
     <div class="card" style="padding:14px;">
-      <input type="text" id="searchInput" placeholder="Cerca per titolo, username, carta, documento, note o cartella..." oninput="renderEntries()" />
-      <div class="row" style="margin-top:10px;flex-wrap:wrap;gap:6px;" id="typeFilterBar">
+      <input type="text" id="searchInput" placeholder="Cerca per titolo, username, carta, documento, campi extra, note o cartella..." oninput="renderEntries()" />
+      <div class="row" style="margin-top:10px;gap:6px;" id="folderFilterBar"></div>
+      <div class="row" style="margin-top:8px;gap:6px;" id="typeFilterBar">
         <button type="button" class="secondary" data-filter="ALL" onclick="setSectionFilter('ALL')">Tutti i dati</button>
         <button type="button" class="secondary" data-filter="LOGIN" onclick="setSectionFilter('LOGIN')">Login</button>
         <button type="button" class="secondary" data-filter="CARD" onclick="setSectionFilter('CARD')">Carta</button>
@@ -231,13 +239,90 @@ object BackupManager {
     <div id="entriesContainer"></div>
   </div>
 </div>
+
+<div id="editorModal" class="modal-bg hidden">
+  <div class="modal-card">
+    <div style="font-size:18px;font-weight:700;margin-bottom:12px;" id="editorModalTitle">Nuova Voce</div>
+    <div class="grid2">
+      <div>
+        <div class="field-label" style="margin-bottom:4px;">Titolo *</div>
+        <input type="text" id="edTitle" placeholder="Es. Banca, Google..." />
+      </div>
+      <div>
+        <div class="field-label" style="margin-bottom:4px;">Cartella</div>
+        <input type="text" id="edCategory" placeholder="Es. Banche & Carte" />
+      </div>
+    </div>
+    <div class="grid2">
+      <div>
+        <div class="field-label" style="margin-bottom:4px;">Username / Email</div>
+        <input type="text" id="edUsername" />
+      </div>
+      <div>
+        <div class="field-label" style="margin-bottom:4px;">Password</div>
+        <input type="text" id="edPassword" class="mono" />
+      </div>
+    </div>
+    <div class="grid2">
+      <div>
+        <div class="field-label" style="margin-bottom:4px;">Sito Web / URL</div>
+        <input type="text" id="edUrl" />
+      </div>
+      <div>
+        <div class="field-label" style="margin-bottom:4px;">Chiave 2FA TOTP</div>
+        <input type="text" id="edTotp" class="mono" />
+      </div>
+    </div>
+    <div class="grid2">
+      <div>
+        <div class="field-label" style="margin-bottom:4px;">Intestatario Carta / Doc</div>
+        <input type="text" id="edCardHolder" />
+      </div>
+      <div>
+        <div class="field-label" style="margin-bottom:4px;">Numero Carta</div>
+        <input type="text" id="edCardNumber" class="mono" />
+      </div>
+    </div>
+    <div class="grid2">
+      <div>
+        <div class="field-label" style="margin-bottom:4px;">Scadenza (MM/AA)</div>
+        <input type="text" id="edCardExpiry" class="mono" />
+      </div>
+      <div>
+        <div class="field-label" style="margin-bottom:4px;">CVV / PIN</div>
+        <div style="display:flex;gap:6px;">
+          <input type="text" id="edCardCvv" class="mono" placeholder="CVV" />
+          <input type="text" id="edCardPin" class="mono" placeholder="PIN" />
+        </div>
+      </div>
+    </div>
+    <div style="margin-top:10px;">
+      <div class="field-label" style="margin-bottom:4px;">Numero Documento / Codice Fiscale</div>
+      <input type="text" id="edDocNum" class="mono" />
+    </div>
+    <div style="margin-top:10px;">
+      <div class="field-label" style="margin-bottom:4px;">Note Sicure</div>
+      <textarea id="edNotes" rows="3"></textarea>
+    </div>
+    <div class="row" style="justify-content:flex-end;margin-top:16px;">
+      <button type="button" class="secondary" onclick="closeEditorModal()">Annulla</button>
+      <button type="button" onclick="saveEditorModal()">SALVA VOCE</button>
+    </div>
+  </div>
+</div>
+
 <div id="toast" class="toast">Copiato negli appunti</div>
 
 <script id="ironkey-data" type="application/json">$safeJsonLiteral</script>
 <script>
 const rawContainer = JSON.parse(document.getElementById('ironkey-data').textContent);
+const CUSTOM_MARKER = '\n---IK_CUSTOM_JSON---\n';
 let decryptedEntries = [];
+let activeUnlockPassword = '';
 let totpTimer = null;
+let activeSectionFilter = 'ALL';
+let activeFolderFilter = 'ALL';
+let editingIndex = -1;
 
 document.getElementById('masterPw').addEventListener('keydown', e => {
   if (e.key === 'Enter') decryptVault();
@@ -260,6 +345,22 @@ function b64ToBytes(b64) {
   const arr = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
   return arr;
+}
+
+function bytesToB64(bytes) {
+  let bin = '';
+  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+  return btoa(bin);
+}
+
+function parseNotesAndCustom(rawNotes) {
+  const str = String(rawNotes || '');
+  const idx = str.indexOf(CUSTOM_MARKER);
+  if (idx < 0) return { plain: str, custom: [] };
+  const plain = str.slice(0, idx).trim();
+  let custom = [];
+  try { custom = JSON.parse(str.slice(idx + CUSTOM_MARKER.length).trim()); } catch (_) {}
+  return { plain, custom };
 }
 
 async function decryptVault() {
@@ -287,12 +388,16 @@ async function decryptVault() {
     const plainBuf = await crypto.subtle.decrypt({ name: 'AES-GCM', iv }, aesKey, ciphertext);
     const payload = JSON.parse(new TextDecoder().decode(plainBuf));
     decryptedEntries = payload.entries || [];
+    activeUnlockPassword = pw;
 
     document.getElementById('masterPw').value = '';
     document.getElementById('unlockPanel').classList.add('hidden');
     document.getElementById('vaultPanel').classList.remove('hidden');
     document.getElementById('lockBtn').classList.remove('hidden');
-    document.getElementById('headerSub').textContent = decryptedEntries.length + ' elementi sbloccati · 100% Offline';
+    document.getElementById('addEntryBtn').classList.remove('hidden');
+    document.getElementById('exportUpdatedBtn').classList.remove('hidden');
+    updateHeaderCount();
+    renderFolderBar();
     setSectionFilter('ALL');
     startTotpLoop();
   } catch (e) {
@@ -300,25 +405,68 @@ async function decryptVault() {
   }
 }
 
+function updateHeaderCount() {
+  document.getElementById('headerSub').textContent = decryptedEntries.length + ' elementi sbloccati · 100% Offline';
+}
+
 function lockVault() {
   decryptedEntries = [];
+  activeUnlockPassword = '';
   if (totpTimer) clearInterval(totpTimer);
   document.getElementById('entriesContainer').innerHTML = '';
   document.getElementById('vaultPanel').classList.add('hidden');
   document.getElementById('lockBtn').classList.add('hidden');
+  document.getElementById('addEntryBtn').classList.add('hidden');
+  document.getElementById('exportUpdatedBtn').classList.add('hidden');
   document.getElementById('unlockPanel').classList.remove('hidden');
   document.getElementById('headerSub').textContent = '100% Offline · Cifratura AES-256-GCM + PBKDF2-SHA256';
 }
 
+function showToast(msg) {
+  const t = document.getElementById('toast');
+  t.textContent = msg;
+  t.style.display = 'block';
+  setTimeout(() => { t.style.display = 'none'; }, 2000);
+}
+
 function copyText(val) {
   navigator.clipboard.writeText(val);
-  const t = document.getElementById('toast');
-  t.style.display = 'block';
-  setTimeout(() => { t.style.display = 'none'; }, 1800);
+  showToast('Copiato negli appunti');
 }
 
 function esc(s) {
   return String(s || '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+
+function setFolderFilter(folder) {
+  activeFolderFilter = folder;
+  renderFolderBar();
+  renderEntries();
+}
+
+function renderFolderBar() {
+  const folders = ['ALL'];
+  for (const e of decryptedEntries) {
+    const c = (e.category || 'Generale').trim();
+    if (c && !folders.some(f => f.toLowerCase() === c.toLowerCase())) folders.push(c);
+  }
+  const bar = document.getElementById('folderFilterBar');
+  bar.innerHTML = folders.map(f => {
+    const isAct = f.toLowerCase() === activeFolderFilter.toLowerCase();
+    const label = f === 'ALL' ? 'Tutte le cartelle' : f;
+    const style = isAct ? 'border-color:var(--cyan);color:var(--cyan);' : '';
+    return `<button type="button" class="secondary" style="padding:6px 12px;font-size:12px;${'$'}{style}" onclick="setFolderFilter('${'$'}{esc(f)}')">${'$'}{esc(label)}</button>`;
+  }).join('');
+}
+
+function setSectionFilter(sec) {
+  activeSectionFilter = sec;
+  document.querySelectorAll('#typeFilterBar button').forEach(btn => {
+    const isAct = btn.getAttribute('data-filter') === sec;
+    btn.style.borderColor = isAct ? 'var(--cyan)' : 'var(--border)';
+    btn.style.color = isAct ? 'var(--cyan)' : 'var(--ivory)';
+  });
+  renderEntries();
 }
 
 function decodeBase32(str) {
@@ -362,42 +510,38 @@ function startTotpLoop() {
   totpTimer = setInterval(refreshTotpWidgets, 1000);
 }
 
-let activeSectionFilter = 'ALL';
-
-function setSectionFilter(sec) {
-  activeSectionFilter = sec;
-  document.querySelectorAll('#typeFilterBar button').forEach(btn => {
-    const isAct = btn.getAttribute('data-filter') === sec;
-    btn.style.borderColor = isAct ? 'var(--cyan)' : 'var(--border)';
-    btn.style.color = isAct ? 'var(--cyan)' : 'var(--ivory)';
-  });
-  renderEntries();
-}
-
 function renderEntries() {
   const q = (document.getElementById('searchInput').value || '').toLowerCase().trim();
-  const list = decryptedEntries.filter(e => {
+  const indexed = decryptedEntries.map((e, realIdx) => ({ e, realIdx }));
+  const list = indexed.filter(({ e }) => {
+    const cat = (e.category || 'Generale').trim();
+    if (activeFolderFilter !== 'ALL' && cat.toLowerCase() !== activeFolderFilter.toLowerCase()) return false;
+    const parsedNotes = parseNotesAndCustom(e.notes);
+    const customBlob = parsedNotes.custom.map(c => (c.l || '') + ' ' + (c.v || '')).join(' ').toLowerCase();
     const matchesQ = !q ||
       (e.title || '').toLowerCase().includes(q) ||
       (e.username || '').toLowerCase().includes(q) ||
       (e.url || '').toLowerCase().includes(q) ||
       (e.cardHolder || '').toLowerCase().includes(q) ||
       (e.documentNumber || '').toLowerCase().includes(q) ||
-      (e.notes || '').toLowerCase().includes(q) ||
-      (e.category || '').toLowerCase().includes(q);
+      parsedNotes.plain.toLowerCase().includes(q) ||
+      customBlob.includes(q) ||
+      cat.toLowerCase().includes(q);
     if (!matchesQ) return false;
     if (activeSectionFilter === 'LOGIN') return Boolean(e.username || e.password || e.url || e.totpSecret);
     if (activeSectionFilter === 'CARD') return Boolean(e.cardHolder || e.cardNumber || e.cardExpiry || e.cardCvv || e.cardPin);
     if (activeSectionFilter === 'IDENTITY') return Boolean(e.documentNumber || e.cardHolder);
-    if (activeSectionFilter === 'NOTE') return Boolean(e.notes);
+    if (activeSectionFilter === 'NOTE') return Boolean(parsedNotes.plain || parsedNotes.custom.length);
     return true;
   });
+
   const container = document.getElementById('entriesContainer');
   if (!list.length) {
     container.innerHTML = '<div class="card sub">Nessun elemento trovato.</div>';
     return;
   }
-  container.innerHTML = list.map((e, idx) => {
+  container.innerHTML = list.map(({ e, realIdx }, idx) => {
+    const parsedNotes = parseNotesAndCustom(e.notes);
     const fields = [];
     if (e.username) fields.push(['Username / Email', e.username, false]);
     if (e.password) fields.push(['Password', e.password, true]);
@@ -408,7 +552,10 @@ function renderEntries() {
     if (e.cardCvv) fields.push(['CVV', e.cardCvv, true]);
     if (e.cardPin) fields.push(['PIN Carta', e.cardPin, true]);
     if (e.documentNumber) fields.push(['Documento / CF', e.documentNumber, false]);
-    if (e.notes) fields.push(['Nota Sicura', e.notes, false]);
+    for (const cf of parsedNotes.custom) {
+      fields.push([cf.l || 'Campo extra', cf.v || '', Boolean(cf.s)]);
+    }
+    if (parsedNotes.plain) fields.push(['Nota Sicura', parsedNotes.plain, false]);
 
     const rowsHtml = fields.map(([lbl, val, secret], fIdx) => `
       <div class="field">
@@ -436,9 +583,9 @@ function renderEntries() {
       <div class="entry">
         <div class="entry-head">
           <div style="font-size:17px;font-weight:700;">${'$'}{esc(e.title)}</div>
-          <div style="display:flex;gap:6px;">
+          <div style="display:flex;gap:6px;align-items:center;">
             ${'$'}{e.category ? `<span class="tag">${'$'}{esc(e.category)}</span>` : ''}
-            <span class="tag">${'$'}{esc(e.type || 'LOGIN')}</span>
+            <button class="secondary" style="padding:5px 10px;font-size:12px;" onclick="openEditorModal(${'$'}{realIdx})">Modifica</button>
           </div>
         </div>
         ${'$'}{totpHtml}
@@ -459,6 +606,132 @@ function toggleField(id) {
 function copyById(id) {
   const el = document.getElementById(id);
   copyText(el.getAttribute('data-raw') || '');
+}
+
+function openEditorModal(realIdx) {
+  editingIndex = realIdx;
+  const e = realIdx >= 0 ? decryptedEntries[realIdx] : {};
+  const parsedNotes = parseNotesAndCustom(e.notes);
+  document.getElementById('editorModalTitle').textContent = realIdx >= 0 ? 'Modifica Voce' : 'Nuova Voce';
+  document.getElementById('edTitle').value = e.title || '';
+  document.getElementById('edCategory').value = e.category || (activeFolderFilter !== 'ALL' ? activeFolderFilter : 'Generale');
+  document.getElementById('edUsername').value = e.username || '';
+  document.getElementById('edPassword').value = e.password || '';
+  document.getElementById('edUrl').value = e.url || '';
+  document.getElementById('edTotp').value = e.totpSecret || '';
+  document.getElementById('edCardHolder').value = e.cardHolder || '';
+  document.getElementById('edCardNumber').value = e.cardNumber || '';
+  document.getElementById('edCardExpiry').value = e.cardExpiry || '';
+  document.getElementById('edCardCvv').value = e.cardCvv || '';
+  document.getElementById('edCardPin').value = e.cardPin || '';
+  document.getElementById('edDocNum').value = e.documentNumber || '';
+  document.getElementById('edNotes').value = parsedNotes.plain || '';
+  document.getElementById('editorModal').classList.remove('hidden');
+}
+
+function closeEditorModal() {
+  document.getElementById('editorModal').classList.add('hidden');
+}
+
+function saveEditorModal() {
+  const title = document.getElementById('edTitle').value.trim();
+  if (!title) { alert('Inserisci un titolo'); return; }
+  const prev = editingIndex >= 0 ? decryptedEntries[editingIndex] : null;
+  const prevParsed = prev ? parseNotesAndCustom(prev.notes) : { custom: [] };
+  const plainNotes = document.getElementById('edNotes').value.trim();
+  const encodedNotes = prevParsed.custom.length
+    ? plainNotes + CUSTOM_MARKER + JSON.stringify(prevParsed.custom)
+    : plainNotes;
+
+  const updated = {
+    id: prev ? prev.id : ('pc-' + Date.now() + '-' + Math.random().toString(16).slice(2)),
+    type: prev ? prev.type : 'LOGIN',
+    title,
+    category: document.getElementById('edCategory').value.trim() || 'Generale',
+    username: document.getElementById('edUsername').value.trim(),
+    password: document.getElementById('edPassword').value,
+    url: document.getElementById('edUrl').value.trim(),
+    totpSecret: document.getElementById('edTotp').value.trim(),
+    totpIssuer: prev ? (prev.totpIssuer || '') : '',
+    cardHolder: document.getElementById('edCardHolder').value.trim(),
+    cardNumber: document.getElementById('edCardNumber').value.trim(),
+    cardExpiry: document.getElementById('edCardExpiry').value.trim(),
+    cardCvv: document.getElementById('edCardCvv').value.trim(),
+    cardPin: document.getElementById('edCardPin').value.trim(),
+    documentNumber: document.getElementById('edDocNum').value.trim(),
+    notes: encodedNotes,
+    isFavorite: prev ? Boolean(prev.isFavorite) : false,
+    passwordHistoryJson: prev ? (prev.passwordHistoryJson || '[]') : '[]',
+    createdAt: prev ? (prev.createdAt || Date.now()) : Date.now(),
+    updatedAt: Date.now()
+  };
+
+  if (editingIndex >= 0) decryptedEntries[editingIndex] = updated;
+  else decryptedEntries.unshift(updated);
+
+  closeEditorModal();
+  updateHeaderCount();
+  renderFolderBar();
+  renderEntries();
+  showToast('Voce salvata! Clicca "Salva File Aggiornato" per esportare.');
+}
+
+async function downloadUpdatedVaultHtml() {
+  if (!activeUnlockPassword) return;
+  try {
+    const salt = crypto.getRandomValues(new Uint8Array(16));
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const iterations = 310000;
+    const baseKey = await crypto.subtle.importKey(
+      'raw', new TextEncoder().encode(activeUnlockPassword), 'PBKDF2', false, ['deriveKey']
+    );
+    const aesKey = await crypto.subtle.deriveKey(
+      { name: 'PBKDF2', salt, iterations, hash: 'SHA-256' },
+      baseKey,
+      { name: 'AES-GCM', length: 256 },
+      false,
+      ['encrypt']
+    );
+    const payloadStr = JSON.stringify({
+      app: 'IronKey',
+      exportedAt: Date.now(),
+      entries: decryptedEntries
+    });
+    const cipherBuf = await crypto.subtle.encrypt(
+      { name: 'AES-GCM', iv },
+      aesKey,
+      new TextEncoder().encode(payloadStr)
+    );
+    const newContainer = {
+      format: 'ironkey-vault',
+      version: 1,
+      kdf: 'PBKDF2-SHA256',
+      iterations,
+      cipher: 'AES-256-GCM',
+      salt: bytesToB64(salt),
+      iv: bytesToB64(iv),
+      ciphertext: bytesToB64(new Uint8Array(cipherBuf))
+    };
+    const safeJson = JSON.stringify(newContainer).replace(/</g, '\\u003c');
+    const docClone = document.documentElement.cloneNode(true);
+    docClone.querySelector('#ironkey-data').textContent = safeJson;
+    docClone.querySelector('#entriesContainer').innerHTML = '';
+    docClone.querySelector('#vaultPanel').classList.add('hidden');
+    docClone.querySelector('#lockBtn').classList.add('hidden');
+    docClone.querySelector('#addEntryBtn').classList.add('hidden');
+    docClone.querySelector('#exportUpdatedBtn').classList.add('hidden');
+    docClone.querySelector('#unlockPanel').classList.remove('hidden');
+    docClone.querySelector('#headerSub').textContent = '100% Offline · Cifratura AES-256-GCM + PBKDF2-SHA256';
+    const fullHtml = '<!DOCTYPE html>\n' + docClone.outerHTML;
+    const blob = new Blob([fullHtml], { type: 'text/html;charset=utf-8' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'ironkey_vault.html';
+    a.click();
+    showToast('File ironkey_vault.html aggiornato scaricato!');
+  } catch (err) {
+    alert('Errore cifratura: ' + err.message);
+  }
 }
 </script>
 </body>
@@ -482,10 +755,37 @@ function copyById(id) {
         outFile
     }
 
-    /**
-     * Fallback direct save to public Download/ folder via MediaStore (Android 10+ / API 29+).
-     * Requires zero permissions and works even when system DocumentsUI is disabled.
-     */
+    fun exportAutoBackupToDownloads(
+        context: Context,
+        entries: List<VaultEntry>,
+        masterPassword: CharArray
+    ): Result<String> = runCatching {
+        val outBytes = buildSelfContainedHtmlBytes(entries, masterPassword)
+        val fileName = "ironkey_autobackup.html"
+        val resolver = context.contentResolver
+
+        runCatching {
+            resolver.delete(
+                MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                "${MediaStore.MediaColumns.DISPLAY_NAME} = ?",
+                arrayOf(fileName)
+            )
+        }
+
+        val values = ContentValues().apply {
+            put(MediaStore.MediaColumns.DISPLAY_NAME, fileName)
+            put(MediaStore.MediaColumns.MIME_TYPE, "text/html")
+            put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
+        }
+        val itemUri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+            ?: error("Impossibile creare auto-backup in Download")
+        resolver.openOutputStream(itemUri)?.use { out ->
+            out.write(outBytes)
+            out.flush()
+        } ?: error("Impossibile scrivere auto-backup")
+        "Download/$fileName"
+    }
+
     fun exportToDownloads(
         context: Context,
         entries: List<VaultEntry>,
@@ -541,9 +841,6 @@ function copyById(id) {
         entries.size
     }
 
-    /**
-     * Imports either a self-opening ironkey_vault.html OR a legacy .ironkey JSON file.
-     */
     fun isIronKeyBackupBytes(bytes: ByteArray): Boolean {
         val sample = bytes.take(4096).toByteArray().toString(Charsets.UTF_8)
         return sample.contains("ironkey-vault") || sample.contains("id=\"ironkey-data\"")
@@ -664,7 +961,7 @@ function copyById(id) {
         }.getOrNull()
         if (pfdBytes != null) return pfdBytes
 
-        error("Impossibile leggere il file selezionato. Se si trova su Google Drive, scaricalo prima nella cartella Download del telefono.")
+        error("Impossibile leggere il file selezionato. Scaricalo nella cartella Download del telefono e riprova.")
     }
 
     fun importSpreadsheetFromUri(context: Context, uri: Uri): Result<List<VaultEntry>> = importSpreadsheetFromBytes(
@@ -688,12 +985,22 @@ function copyById(id) {
         val rows: List<List<String>> = when {
             isZip -> {
                 val zipEntries = listZipEntries(bytes)
-                if (zipEntries.any { it.equals("content.xml", ignoreCase = true) }) {
-                    detectedFormat = "OpenDocument (.ods)"
-                    parseOdsRows(bytes)
-                } else {
-                    detectedFormat = "Excel (.xlsx)"
-                    parseAllXlsxSheets(bytes)
+                when {
+                    zipEntries.any { it.equals("content.xml", ignoreCase = true) } -> {
+                        detectedFormat = "OpenDocument (.ods)"
+                        parseOdsRows(bytes)
+                    }
+                    zipEntries.any { it.lowercase().contains("worksheets/") && it.lowercase().endsWith(".xml") } -> {
+                        detectedFormat = "Excel (.xlsx)"
+                        parseAllXlsxSheets(bytes)
+                    }
+                    else -> {
+                        val innerBytes = extractInnerFileFromZip(bytes)
+                        if (isIronKeyBackupBytes(innerBytes)) {
+                            error("L'archivio ZIP contiene un backup IronKey (.html/.ironkey). Usa 'Importa Backup'.")
+                        }
+                        return importSpreadsheetFromBytes(innerBytes)
+                    }
                 }
             }
             isLegacyOleXls -> {
@@ -702,8 +1009,12 @@ function copyById(id) {
             }
             else -> {
                 val text = decodeTextSmart(bytes)
-                val trimmedStart = text.trimStart().take(600).lowercase()
+                val trimmedStart = text.trimStart().take(900).lowercase()
                 when {
+                    trimmedStart.contains("<dl") || trimmedStart.contains("netscape-bookmark-file") -> {
+                        detectedFormat = "Segnalibri / Preferiti HTML"
+                        parseHtmlBookmarksRows(text)
+                    }
                     trimmedStart.contains("<html") || trimmedStart.contains("<table") || trimmedStart.contains("<tr") -> {
                         detectedFormat = "Tabella HTML (.xls)"
                         parseHtmlTableRows(text)
@@ -732,6 +1043,33 @@ function copyById(id) {
         entries
     }
 
+    private fun extractInnerFileFromZip(zipBytes: ByteArray): ByteArray {
+        val preferredExts = listOf("xlsx", "xls", "ods", "csv", "tsv", "txt", "html", "htm", "ironkey")
+        var bestBytes: ByteArray? = null
+        var bestPriority = Int.MAX_VALUE
+
+        ZipInputStream(ByteArrayInputStream(zipBytes)).use { zis ->
+            var entry = zis.nextEntry
+            while (entry != null) {
+                val name = entry.name.trimStart('/')
+                if (!entry.isDirectory && !name.startsWith("__MACOSX") && !name.substringAfterLast('/').startsWith(".")) {
+                    val ext = name.substringAfterLast('.', "").lowercase()
+                    val prio = preferredExts.indexOf(ext).let { if (it >= 0) it else 99 }
+                    if (prio < bestPriority) {
+                        val data = zis.readBytes()
+                        if (data.isNotEmpty()) {
+                            bestBytes = data
+                            bestPriority = prio
+                        }
+                    }
+                }
+                zis.closeEntry()
+                entry = zis.nextEntry
+            }
+        }
+        return bestBytes ?: error("Nessun file Excel, CSV o backup trovato dentro l'archivio ZIP.")
+    }
+
     private fun listZipEntries(zipBytes: ByteArray): List<String> {
         val names = mutableListOf<String>()
         ZipInputStream(ByteArrayInputStream(zipBytes)).use { zis ->
@@ -746,6 +1084,14 @@ function copyById(id) {
     }
 
     private fun decodeTextSmart(bytes: ByteArray): String {
+        if (bytes.size >= 2) {
+            if (bytes[0] == 0xFF.toByte() && bytes[1] == 0xFE.toByte()) {
+                return String(bytes, 2, bytes.size - 2, Charsets.UTF_16LE)
+            }
+            if (bytes[0] == 0xFE.toByte() && bytes[1] == 0xFF.toByte()) {
+                return String(bytes, 2, bytes.size - 2, Charsets.UTF_16BE)
+            }
+        }
         val start = if (bytes.size >= 3 &&
             bytes[0] == 0xEF.toByte() &&
             bytes[1] == 0xBB.toByte() &&
@@ -847,37 +1193,44 @@ function copyById(id) {
                 rawTotp = col(idxTotp)
                 title = rawTitle.ifBlank { url.ifBlank { username.ifBlank { "Voce #$i" } } }
             } else {
-                if (cols.count { it.isNotBlank() } == 1 && rows.size > 1) {
+                val nonEmptyCols = if (cols.firstOrNull().isNullOrBlank()) {
+                    cols.dropWhile { it.isBlank() }
+                } else {
+                    cols
+                }
+                if (nonEmptyCols.isEmpty()) continue
+                if (nonEmptyCols.count { it.isNotBlank() } == 1 && rows.any { r -> r.count { it.isNotBlank() } >= 2 }) {
                     continue
                 }
-                when (cols.size) {
+                when (nonEmptyCols.size) {
                     1 -> {
-                        title = col(0)
+                        title = nonEmptyCols[0].trim()
                         username = ""
                         password = ""
-                        url = ""
+                        url = if (title.startsWith("http", ignoreCase = true)) title else ""
                         notes = ""
                     }
                     2 -> {
-                        title = col(0)
+                        title = nonEmptyCols[0].trim()
                         username = ""
-                        password = col(1)
+                        password = nonEmptyCols[1].trim()
                         url = ""
                         notes = ""
                     }
                     else -> {
-                        title = col(0).ifBlank { "Voce #${i + 1}" }
-                        username = col(1)
-                        password = col(2)
-                        val c3 = col(3)
+                        title = nonEmptyCols[0].trim().ifBlank { "Voce #${i + 1}" }
+                        username = nonEmptyCols[1].trim()
+                        password = nonEmptyCols[2].trim()
+                        val c3 = nonEmptyCols.getOrElse(3) { "" }.trim()
+                        val c4 = nonEmptyCols.getOrElse(4) { "" }.trim()
                         if (c3.startsWith("http", ignoreCase = true) ||
                             (c3.contains(".") && !c3.contains(" "))
                         ) {
                             url = c3
-                            notes = col(4)
+                            notes = c4
                         } else {
                             url = ""
-                            notes = listOf(c3, col(4)).filter { it.isNotBlank() }.joinToString(" · ")
+                            notes = listOf(c3, c4).filter { it.isNotBlank() }.joinToString(" · ")
                         }
                     }
                 }
@@ -885,7 +1238,7 @@ function copyById(id) {
                 rawTotp = ""
             }
 
-            if (title.isBlank() && username.isBlank() && password.isBlank() && notes.isBlank()) {
+            if (title.isBlank() && username.isBlank() && password.isBlank() && notes.isBlank() && url.isBlank()) {
                 continue
             }
 
@@ -935,16 +1288,20 @@ function copyById(id) {
         }
 
         val sharedStrings = sharedStringsXml?.let { parseSharedStrings(it) } ?: emptyList()
-        val allRows = mutableListOf<List<String>>()
-        for ((_, sheetBytes) in sheets) {
-            val remaining = MAX_IMPORT_ROWS - allRows.size
-            if (remaining <= 0) break
-            val sheetRows = parseWorksheetXml(sheetBytes, sharedStrings, remaining)
-            if (sheetRows.isNotEmpty()) {
-                allRows.addAll(sheetRows)
+        val parsedSheets = sheets.values.map { sheetBytes ->
+            parseWorksheetXml(sheetBytes, sharedStrings, MAX_IMPORT_ROWS)
+        }.filter { it.isNotEmpty() }
+
+        if (parsedSheets.isEmpty()) return emptyList()
+        if (parsedSheets.size == 1) return parsedSheets.first()
+
+        val merged = mutableListOf<List<String>>()
+        for (sheetRows in parsedSheets) {
+            if (sheetRows.any { r -> r.count { it.isNotBlank() } >= 2 }) {
+                merged.addAll(sheetRows)
             }
         }
-        return allRows
+        return if (merged.isNotEmpty()) merged else parsedSheets.first()
     }
 
     private fun parseSharedStrings(xmlBytes: ByteArray): List<String> {
@@ -1173,6 +1530,22 @@ function copyById(id) {
                 }
             }
             event = parser.next()
+        }
+        return rows
+    }
+
+    private fun parseHtmlBookmarksRows(html: String): List<List<String>> {
+        val rows = mutableListOf<List<String>>()
+        rows.add(listOf("title", "url"))
+        val aRegex = Regex("""(?is)<a\s+[^>]*href=["']([^"']+)["'][^>]*>(.*?)</a>""")
+        val tagStrip = Regex("<[^>]+>")
+        for (m in aRegex.findAll(html)) {
+            if (rows.size >= MAX_IMPORT_ROWS) break
+            val href = m.groupValues[1].trim()
+            val label = m.groupValues[2].replace(tagStrip, "").trim().ifBlank { href }
+            if (href.isNotBlank()) {
+                rows.add(listOf(label, href))
+            }
         }
         return rows
     }

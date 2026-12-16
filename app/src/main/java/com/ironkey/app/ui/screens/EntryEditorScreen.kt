@@ -7,14 +7,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.Badge
-import androidx.compose.material.icons.rounded.CreditCard
-import androidx.compose.material.icons.rounded.Description
-import androidx.compose.material.icons.rounded.Key
-import androidx.compose.material.icons.rounded.QrCodeScanner
-import androidx.compose.material.icons.rounded.Visibility
-import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -24,9 +17,12 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.ironkey.app.data.CustomFieldItem
 import com.ironkey.app.data.EntryType
+import com.ironkey.app.data.ExtraFieldsCodec
 import com.ironkey.app.data.VaultEntry
 import com.ironkey.app.ui.components.CategoryFolderSelector
+import com.ironkey.app.ui.components.IronCard
 import com.ironkey.app.ui.theme.IronColors
 import java.security.SecureRandom
 
@@ -66,18 +62,9 @@ private fun EntryTypeRegularButton(
             border = BorderStroke(1.5.dp, IronColors.CyanAccent),
             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)
         ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                modifier = Modifier.size(18.dp)
-            )
+            Icon(icon, contentDescription = null, modifier = Modifier.size(18.dp))
             Spacer(Modifier.width(6.dp))
-            Text(
-                text = type.label,
-                fontWeight = FontWeight.Bold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+            Text(type.label, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     } else {
         OutlinedButton(
@@ -91,18 +78,9 @@ private fun EntryTypeRegularButton(
             border = BorderStroke(1.dp, IronColors.TitaniumBorder),
             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)
         ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                modifier = Modifier.size(18.dp)
-            )
+            Icon(icon, contentDescription = null, modifier = Modifier.size(18.dp))
             Spacer(Modifier.width(6.dp))
-            Text(
-                text = type.label,
-                fontWeight = FontWeight.Medium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+            Text(type.label, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }
@@ -121,6 +99,10 @@ fun EntryEditorScreen(
     onSave: (VaultEntry) -> Unit,
     onCancel: () -> Unit
 ) {
+    val initialParsedNotes = remember(existing) {
+        ExtraFieldsCodec.parseNotesAndCustomFields(existing?.notes ?: "")
+    }
+
     var selectedType by remember { mutableStateOf(existing?.entryType() ?: EntryType.LOGIN) }
     var title by remember { mutableStateOf(existing?.title ?: "") }
     var username by remember { mutableStateOf(existing?.username ?: "") }
@@ -135,7 +117,8 @@ fun EntryEditorScreen(
     var cardCvv by remember { mutableStateOf(existing?.cardCvv ?: "") }
     var cardPin by remember { mutableStateOf(existing?.cardPin ?: "") }
     var documentNumber by remember { mutableStateOf(existing?.documentNumber ?: "") }
-    var notes by remember { mutableStateOf(existing?.notes ?: "") }
+    var notes by remember { mutableStateOf(initialParsedNotes.plainNotes) }
+    var customFields by remember { mutableStateOf(initialParsedNotes.customFields) }
 
     val initialCategory = remember(existing, preferredDefaultFolder) {
         val existingCat = existing?.category?.trim()
@@ -183,6 +166,12 @@ fun EntryEditorScreen(
                             }
                             val finalCategory = category.trim().ifBlank { "Generale" }
                             val now = System.currentTimeMillis()
+                            val updatedHistory = ExtraFieldsCodec.appendPasswordHistory(
+                                existingJson = existing?.passwordHistoryJson ?: "[]",
+                                oldPassword = existing?.password ?: "",
+                                newPassword = password
+                            )
+                            val encodedNotes = ExtraFieldsCodec.encodeNotesAndCustomFields(notes, customFields)
                             val entry = VaultEntry(
                                 id = existing?.id ?: java.util.UUID.randomUUID().toString(),
                                 type = selectedType.name,
@@ -198,10 +187,10 @@ fun EntryEditorScreen(
                                 cardCvv = cardCvv.trim(),
                                 cardPin = cardPin.trim(),
                                 documentNumber = documentNumber.trim(),
-                                notes = notes.trim(),
+                                notes = encodedNotes,
                                 category = finalCategory,
                                 isFavorite = existing?.isFavorite ?: false,
-                                passwordHistoryJson = existing?.passwordHistoryJson ?: "[]",
+                                passwordHistoryJson = updatedHistory,
                                 createdAt = existing?.createdAt ?: now,
                                 updatedAt = now,
                                 deletedAt = existing?.deletedAt
@@ -223,7 +212,6 @@ fun EntryEditorScreen(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // Neat 2x2 grid of regular rectangular type buttons
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -404,6 +392,90 @@ fun EntryEditorScreen(
                 }
 
                 EntryType.NOTE -> Unit
+            }
+
+            IronCard(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Campi Personalizzati (${customFields.size})", style = MaterialTheme.typography.titleSmall, color = IronColors.CyanAccent)
+                        OutlinedButton(
+                            onClick = {
+                                customFields = customFields + CustomFieldItem(label = "", value = "", isSecret = true)
+                            },
+                            shape = RoundedCornerShape(8.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                        ) {
+                            Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp), tint = IronColors.CyanAccent)
+                            Spacer(Modifier.width(4.dp))
+                            Text("Aggiungi Campo", color = IronColors.CyanAccent)
+                        }
+                    }
+
+                    if (customFields.isEmpty()) {
+                        Text(
+                            "Aggiungi campi extra come IBAN, Codice PUK, Domanda Segreta o Codice Cliente.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = IronColors.Steel
+                        )
+                    } else {
+                        customFields.forEachIndexed { index, field ->
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    OutlinedTextField(
+                                        value = field.label,
+                                        onValueChange = { newLbl ->
+                                            customFields = customFields.mapIndexed { i, item ->
+                                                if (i == index) item.copy(label = newLbl) else item
+                                            }
+                                        },
+                                        label = { Text("Etichetta (es. IBAN, PUK)") },
+                                        singleLine = true,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    IconButton(
+                                        onClick = {
+                                            customFields = customFields.mapIndexed { i, item ->
+                                                if (i == index) item.copy(isSecret = !item.isSecret) else item
+                                            }
+                                        }
+                                    ) {
+                                        Icon(
+                                            imageVector = if (field.isSecret) Icons.Rounded.Lock else Icons.Rounded.LockOpen,
+                                            contentDescription = "Campo segreto",
+                                            tint = if (field.isSecret) IronColors.CyanAccent else IronColors.Steel
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = {
+                                            customFields = customFields.filterIndexed { i, _ -> i != index }
+                                        }
+                                    ) {
+                                        Icon(Icons.Rounded.DeleteOutline, contentDescription = "Rimuovi campo", tint = IronColors.Crimson)
+                                    }
+                                }
+                                OutlinedTextField(
+                                    value = field.value,
+                                    onValueChange = { newVal ->
+                                        customFields = customFields.mapIndexed { i, item ->
+                                            if (i == index) item.copy(value = newVal) else item
+                                        }
+                                    },
+                                    label = { Text("Valore") },
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
+                        }
+                    }
+                }
             }
 
             OutlinedTextField(

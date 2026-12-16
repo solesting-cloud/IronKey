@@ -5,9 +5,11 @@ import android.net.Uri
 import android.provider.Settings
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
@@ -17,6 +19,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
@@ -39,8 +42,9 @@ fun SettingsScreen(
     activity: FragmentActivity,
     session: VaultSessionManager,
     trashEntries: List<VaultEntry>,
-    onShareToGoogleDrive: (CharArray) -> Unit,
-    onExportLocalFile: (CharArray) -> Unit,
+    availableFolders: List<String> = emptyList(),
+    onShareToGoogleDrive: (CharArray, String?) -> Unit,
+    onExportLocalFile: (CharArray, String?) -> Unit,
     onImportIronKeyFile: (CharArray) -> Unit,
     onImportExcelOrCsv: () -> Unit,
     onRestoreTrash: (String) -> Unit,
@@ -53,8 +57,10 @@ fun SettingsScreen(
     var passwordDialogMode by remember { mutableStateOf<String?>(null) }
     var dialogPassword by remember { mutableStateOf("") }
     var showDialogPassword by remember { mutableStateOf(true) }
+    var selectedExportFolder by remember { mutableStateOf<String?>(null) }
     var cachedDefaultMasterPw by remember { mutableStateOf("") }
     var showChangeMasterDialog by remember { mutableStateOf(false) }
+    var showSetPinDialog by remember { mutableStateOf(false) }
     var showTrashDialog by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
@@ -71,6 +77,7 @@ fun SettingsScreen(
             cachedDefaultMasterPw = defaultPw
             dialogPassword = defaultPw
             showDialogPassword = true
+            selectedExportFolder = null
             passwordDialogMode = mode
         }
     }
@@ -83,6 +90,7 @@ fun SettingsScreen(
             cachedDefaultMasterPw = defaultPw
             dialogPassword = defaultPw
             showDialogPassword = false
+            selectedExportFolder = null
             passwordDialogMode = "IMPORT"
         }
     }
@@ -140,7 +148,7 @@ fun SettingsScreen(
                     Text("Google Drive & File PC Auto-Apribile", style = MaterialTheme.typography.titleMedium)
                 }
                 Text(
-                    "Genera un unico file cifrato (ironkey_vault.html) da salvare su Google Drive: sul PC ti basta fare doppio clic sul file per aprirlo direttamente nel browser (100% offline, senza altri programmi).",
+                    "Genera un unico file cifrato (ironkey_vault.html) consultabile e modificabile anche offline su PC. Puoi esportare tutto il vault oppure una singola cartella.",
                     style = MaterialTheme.typography.bodySmall
                 )
 
@@ -148,7 +156,7 @@ fun SettingsScreen(
                 if (lastSync > 0L) {
                     val fmt = remember { SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.ITALY) }
                     Text(
-                        "Ultimo export: ${fmt.format(Date(lastSync))}",
+                        "Ultimo export: " + fmt.format(Date(lastSync)),
                         style = MaterialTheme.typography.labelMedium,
                         color = IronColors.Emerald
                     )
@@ -183,16 +191,16 @@ fun SettingsScreen(
             }
         }
 
-        // 2. IMPORTAZIONE DA EXCEL
+        // 2. IMPORTAZIONE DA EXCEL / PREFERITI
         IronCard(modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Rounded.TableChart, contentDescription = null, tint = IronColors.Emerald)
                     Spacer(Modifier.width(8.dp))
-                    Text("Importa da Excel (.xlsx / .xls / .csv)", style = MaterialTheme.typography.titleMedium)
+                    Text("Importa da Excel / CSV / Preferiti", style = MaterialTheme.typography.titleMedium)
                 }
                 Text(
-                    "Importa in blocco le password annotate su Excel. Colonne consigliate: Titolo | Username | Password | Sito | Categoria | Note.",
+                    "Importa in blocco credenziali da Excel (.xlsx / .xls / .csv), archivi ZIP o segnalibri HTML (inclusi file 'preferiti' senza estensione).",
                     style = MaterialTheme.typography.bodySmall
                 )
                 OutlinedButton(
@@ -202,17 +210,17 @@ fun SettingsScreen(
                 ) {
                     Icon(Icons.Rounded.UploadFile, contentDescription = null, tint = IronColors.Emerald)
                     Spacer(Modifier.width(8.dp))
-                    Text("Sfoglia File Excel / CSV", color = IronColors.Emerald)
+                    Text("Sfoglia File Excel / CSV / Preferiti", color = IronColors.Emerald)
                 }
             }
         }
 
-        // 3. AUTOFILL DI SISTEMA
+        // 3. AUTOFILL & QUICK TILE
         IronCard(modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Android Autofill Service", style = MaterialTheme.typography.titleMedium)
+                Text("Android Autofill & Riquadro Rapido", style = MaterialTheme.typography.titleMedium)
                 Text(
-                    "Abilita IronKey come servizio di compilazione automatica di sistema per compilare le password su Chrome e nelle app.",
+                    "Abilita la compilazione automatica su Chrome e app, oppure aggiungi il riquadro 'IronKey Vault' nella tendina rapida di Android.",
                     style = MaterialTheme.typography.bodySmall
                 )
                 OutlinedButton(
@@ -230,10 +238,34 @@ fun SettingsScreen(
             }
         }
 
-        // 4. SICUREZZA & BIOMETRIA
+        // 4. SICUREZZA, PIN RAPIDO & BACKUP AUTOMATICO
         IronCard(modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("Sicurezza", style = MaterialTheme.typography.titleMedium)
+                Text("Sicurezza & Backup Automatico", style = MaterialTheme.typography.titleMedium)
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text("PIN Rapido (6 cifre)", style = MaterialTheme.typography.bodyMedium)
+                        Text("Sblocco veloce alternativo alla Master Password", style = MaterialTheme.typography.bodySmall)
+                    }
+                    Switch(
+                        checked = config?.pinEnabled == true,
+                        onCheckedChange = { enabled ->
+                            if (enabled) {
+                                showSetPinDialog = true
+                            } else {
+                                scope.launch {
+                                    session.preferences.clearPinSlot()
+                                    onShowMessage("PIN rapido disattivato")
+                                }
+                            }
+                        }
+                    )
+                }
 
                 if (biometricAvailable) {
                     Row(
@@ -256,6 +288,33 @@ fun SettingsScreen(
                             }
                         )
                     }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Backup Automatico Locale", style = MaterialTheme.typography.bodyMedium)
+                        Text("Aggiorna Download/ironkey_autobackup.html a ogni modifica", style = MaterialTheme.typography.bodySmall)
+                    }
+                    Switch(
+                        checked = config?.autoBackupEnabled == true,
+                        onCheckedChange = { enabled ->
+                            scope.launch {
+                                session.preferences.setAutoBackupEnabled(enabled)
+                                if (enabled) {
+                                    withContext(Dispatchers.IO) {
+                                        runCatching { session.triggerSilentAutoBackupIfEnabled() }
+                                    }
+                                    onShowMessage("Backup automatico attivo in Download/ironkey_autobackup.html")
+                                } else {
+                                    onShowMessage("Backup automatico disattivato")
+                                }
+                            }
+                        }
+                    )
                 }
 
                 HorizontalDivider(color = IronColors.TitaniumBorder)
@@ -315,16 +374,39 @@ fun SettingsScreen(
             title = {
                 Text(
                     if (isImport) "Password del Backup IronKey"
-                    else "Password di apertura su PC"
+                    else "Esporta File Cifrato PC"
                 )
             },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (!isImport && availableFolders.isNotEmpty()) {
+                        Text("Cosa vuoi esportare:", style = MaterialTheme.typography.labelMedium, color = IronColors.CyanAccent)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            FilterChip(
+                                selected = selectedExportFolder == null,
+                                onClick = { selectedExportFolder = null },
+                                label = { Text("Tutto il Vault") }
+                            )
+                            for (folder in availableFolders) {
+                                FilterChip(
+                                    selected = selectedExportFolder == folder,
+                                    onClick = { selectedExportFolder = folder },
+                                    label = { Text(folder) }
+                                )
+                            }
+                        }
+                    }
+
                     Text(
                         if (isImport) {
                             "Inserisci la password usata per cifrare il file (di default è la Master Password di IronKey)."
                         } else {
-                            "Quando aprirai ironkey_vault.html sul PC ti verrà chiesta questa password. Di default è precompilata con la Master Password di IronKey."
+                            "Quando aprirai ironkey_vault.html sul PC ti verrà chiesta questa password:"
                         },
                         style = MaterialTheme.typography.bodySmall
                     )
@@ -361,11 +443,12 @@ fun SettingsScreen(
                     onClick = {
                         val mode = passwordDialogMode
                         val chars = dialogPassword.toCharArray()
+                        val folderFilter = selectedExportFolder
                         passwordDialogMode = null
                         dialogPassword = ""
                         when (mode) {
-                            "DRIVE" -> onShareToGoogleDrive(chars)
-                            "LOCAL" -> onExportLocalFile(chars)
+                            "DRIVE" -> onShareToGoogleDrive(chars, folderFilter)
+                            "LOCAL" -> onExportLocalFile(chars, folderFilter)
                             "IMPORT" -> onImportIronKeyFile(chars)
                         }
                     }
@@ -376,6 +459,70 @@ fun SettingsScreen(
                     passwordDialogMode = null
                     dialogPassword = ""
                 }) { Text("Annulla") }
+            }
+        )
+    }
+
+    if (showSetPinDialog) {
+        var pin1 by remember { mutableStateOf("") }
+        var pin2 by remember { mutableStateOf("") }
+        var pinErr by remember { mutableStateOf<String?>(null) }
+
+        AlertDialog(
+            onDismissRequest = { showSetPinDialog = false },
+            title = { Text("Imposta PIN Rapido (6 cifre)") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "Scegli un PIN numerico a 6 cifre per sbloccare rapidamente IronKey:",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    OutlinedTextField(
+                        value = pin1,
+                        onValueChange = { pin1 = it.filter { c -> c.isDigit() }.take(6); pinErr = null },
+                        label = { Text("PIN (6 cifre)") },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword)
+                    )
+                    OutlinedTextField(
+                        value = pin2,
+                        onValueChange = { pin2 = it.filter { c -> c.isDigit() }.take(6); pinErr = null },
+                        label = { Text("Conferma PIN") },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword)
+                    )
+                    if (pinErr != null) {
+                        Text(pinErr!!, color = IronColors.Crimson, style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    if (pin1.length != 6) {
+                        pinErr = "Il PIN deve contenere 6 cifre"
+                        return@TextButton
+                    }
+                    if (pin1 != pin2) {
+                        pinErr = "I due PIN non coincidono"
+                        return@TextButton
+                    }
+                    scope.launch {
+                        val res = withContext(Dispatchers.Default) {
+                            session.setQuickPin(pin1.toCharArray())
+                        }
+                        res.onSuccess {
+                            showSetPinDialog = false
+                            onShowMessage("PIN rapido a 6 cifre attivato")
+                        }.onFailure { pinErr = it.message }
+                    }
+                }) {
+                    Text("ATTIVA PIN", color = IronColors.CyanAccent, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showSetPinDialog = false }) { Text("Annulla") }
             }
         )
     }

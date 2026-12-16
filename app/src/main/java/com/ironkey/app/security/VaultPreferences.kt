@@ -22,11 +22,16 @@ data class VaultSecurityConfig(
     val masterWrappedIvB64: String? = null,
     val dekWrappedMasterB64: String? = null,
     val dekWrappedMasterIvB64: String? = null,
+    val pinEnabled: Boolean = false,
+    val pinSaltB64: String? = null,
+    val pinWrappedDekB64: String? = null,
+    val pinWrappedIvB64: String? = null,
     val biometricEnabled: Boolean = false,
     val biometricWrappedDekB64: String? = null,
     val biometricWrappedIvB64: String? = null,
     val autoLockSeconds: Int = 60,
     val clipboardClearSeconds: Int = 30,
+    val autoBackupEnabled: Boolean = false,
     val linkedSyncUri: String? = null,
     val lastSyncTimestamp: Long = 0L,
     val lastMasterAuthTimestamp: Long = 0L
@@ -41,11 +46,16 @@ class VaultPreferences(private val context: Context) {
         val MASTER_WRAPPED_IV = stringPreferencesKey("master_wrapped_iv")
         val DEK_WRAPPED_MASTER = stringPreferencesKey("dek_wrapped_master")
         val DEK_WRAPPED_MASTER_IV = stringPreferencesKey("dek_wrapped_master_iv")
+        val PIN_ENABLED = booleanPreferencesKey("pin_enabled")
+        val PIN_SALT = stringPreferencesKey("pin_salt")
+        val PIN_WRAPPED_DEK = stringPreferencesKey("pin_wrapped_dek")
+        val PIN_WRAPPED_IV = stringPreferencesKey("pin_wrapped_iv")
         val BIOMETRIC_ENABLED = booleanPreferencesKey("biometric_enabled")
         val BIOMETRIC_WRAPPED_DEK = stringPreferencesKey("biometric_wrapped_dek")
         val BIOMETRIC_WRAPPED_IV = stringPreferencesKey("biometric_wrapped_iv")
         val AUTO_LOCK_SECONDS = intPreferencesKey("auto_lock_seconds")
         val CLIPBOARD_CLEAR_SECONDS = intPreferencesKey("clipboard_clear_seconds")
+        val AUTO_BACKUP_ENABLED = booleanPreferencesKey("auto_backup_enabled")
         val LINKED_SYNC_URI = stringPreferencesKey("linked_sync_uri")
         val LAST_SYNC_TS = longPreferencesKey("last_sync_ts")
         val LAST_MASTER_AUTH_TS = longPreferencesKey("last_master_auth_ts")
@@ -59,11 +69,16 @@ class VaultPreferences(private val context: Context) {
             masterWrappedIvB64 = prefs[Keys.MASTER_WRAPPED_IV],
             dekWrappedMasterB64 = prefs[Keys.DEK_WRAPPED_MASTER],
             dekWrappedMasterIvB64 = prefs[Keys.DEK_WRAPPED_MASTER_IV],
+            pinEnabled = prefs[Keys.PIN_ENABLED] ?: false,
+            pinSaltB64 = prefs[Keys.PIN_SALT],
+            pinWrappedDekB64 = prefs[Keys.PIN_WRAPPED_DEK],
+            pinWrappedIvB64 = prefs[Keys.PIN_WRAPPED_IV],
             biometricEnabled = prefs[Keys.BIOMETRIC_ENABLED] ?: false,
             biometricWrappedDekB64 = prefs[Keys.BIOMETRIC_WRAPPED_DEK],
             biometricWrappedIvB64 = prefs[Keys.BIOMETRIC_WRAPPED_IV],
             autoLockSeconds = prefs[Keys.AUTO_LOCK_SECONDS] ?: 60,
             clipboardClearSeconds = prefs[Keys.CLIPBOARD_CLEAR_SECONDS] ?: 30,
+            autoBackupEnabled = prefs[Keys.AUTO_BACKUP_ENABLED] ?: false,
             linkedSyncUri = prefs[Keys.LINKED_SYNC_URI],
             lastSyncTimestamp = prefs[Keys.LAST_SYNC_TS] ?: 0L,
             lastMasterAuthTimestamp = prefs[Keys.LAST_MASTER_AUTH_TS] ?: 0L
@@ -86,6 +101,24 @@ class VaultPreferences(private val context: Context) {
         context.dataStore.edit { prefs ->
             prefs[Keys.DEK_WRAPPED_MASTER] = ciphertextB64
             prefs[Keys.DEK_WRAPPED_MASTER_IV] = ivB64
+        }
+    }
+
+    suspend fun savePinSlot(saltB64: String, wrappedDekB64: String, ivB64: String) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.PIN_ENABLED] = true
+            prefs[Keys.PIN_SALT] = saltB64
+            prefs[Keys.PIN_WRAPPED_DEK] = wrappedDekB64
+            prefs[Keys.PIN_WRAPPED_IV] = ivB64
+        }
+    }
+
+    suspend fun clearPinSlot() {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.PIN_ENABLED] = false
+            prefs.remove(Keys.PIN_SALT)
+            prefs.remove(Keys.PIN_WRAPPED_DEK)
+            prefs.remove(Keys.PIN_WRAPPED_IV)
         }
     }
 
@@ -118,6 +151,10 @@ class VaultPreferences(private val context: Context) {
 
     suspend fun setClipboardClearSeconds(seconds: Int) {
         context.dataStore.edit { it[Keys.CLIPBOARD_CLEAR_SECONDS] = seconds }
+    }
+
+    suspend fun setAutoBackupEnabled(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.AUTO_BACKUP_ENABLED] = enabled }
     }
 
     suspend fun setLinkedSyncUri(uri: String?) {
