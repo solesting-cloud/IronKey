@@ -1,10 +1,8 @@
 package com.ironkey.app.ui.screens
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -36,7 +34,8 @@ fun EntryDetailScreen(
     onShowMessage: (String) -> Unit
 ) {
     val context = LocalContext.current
-    var showSecret by remember { mutableStateOf(false) }
+    var showLoginSecret by remember { mutableStateOf(false) }
+    var showCardSecret by remember { mutableStateOf(false) }
     var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
 
     val hasLoginData = entry.username.isNotBlank() ||
@@ -52,7 +51,6 @@ fun EntryDetailScreen(
         (!hasCardData && entry.cardHolder.isNotBlank())
     val hasNoteData = entry.notes.isNotBlank()
 
-    // Filter keys: "ALL" shows every present section; otherwise a specific section key ("LOGIN", "CARD", "IDENTITY", "NOTE")
     var selectedSection by remember { mutableStateOf("ALL") }
 
     if (entry.totpSecret.isNotBlank()) {
@@ -111,7 +109,6 @@ fun EntryDetailScreen(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // Section selector chips so the user can view ALL sections or switch directly to Login / Carta / Documento / Nota Sicura
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -182,10 +179,25 @@ fun EntryDetailScreen(
             if (showLoginCard) {
                 IronCard(modifier = Modifier.fillMaxWidth()) {
                     Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Rounded.Key, contentDescription = null, tint = IronColors.CyanAccent, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(8.dp))
-                            Text("Credenziali Login & Account", style = MaterialTheme.typography.titleMedium, color = IronColors.CyanAccent)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Rounded.Key, contentDescription = null, tint = IronColors.CyanAccent, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text("Credenziali Login & Account", style = MaterialTheme.typography.titleMedium, color = IronColors.CyanAccent)
+                            }
+                            if (entry.password.isNotBlank()) {
+                                IconButton(onClick = { showLoginSecret = !showLoginSecret }) {
+                                    Icon(
+                                        imageVector = if (showLoginSecret) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                        contentDescription = "Mostra/Nascondi password",
+                                        tint = IronColors.CyanAccent
+                                    )
+                                }
+                            }
                         }
 
                         if (entry.username.isNotBlank()) {
@@ -197,12 +209,12 @@ fun EntryDetailScreen(
                         if (entry.password.isNotBlank()) {
                             DetailRow(
                                 label = "Password",
-                                value = if (showSecret) entry.password else "••••••••••••",
+                                value = if (showLoginSecret) entry.password else "••••••••••••",
                                 monospace = true,
                                 extraAction = {
-                                    IconButton(onClick = { showSecret = !showSecret }) {
+                                    IconButton(onClick = { showLoginSecret = !showLoginSecret }) {
                                         Icon(
-                                            if (showSecret) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                            if (showLoginSecret) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
                                             contentDescription = "Mostra/Nascondi"
                                         )
                                     }
@@ -255,7 +267,7 @@ fun EntryDetailScreen(
                 }
             }
 
-            // 2. CARTA SECTION
+            // 2. CARTA SECTION (with its own eye icon in header + per-field toggle)
             val showCardSection = when (selectedSection) {
                 "ALL" -> hasCardData
                 "CARD" -> true
@@ -264,10 +276,25 @@ fun EntryDetailScreen(
             if (showCardSection) {
                 IronCard(modifier = Modifier.fillMaxWidth()) {
                     Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Rounded.CreditCard, contentDescription = null, tint = IronColors.Emerald, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(8.dp))
-                            Text("Dati Carta", style = MaterialTheme.typography.titleMedium, color = IronColors.Emerald)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Rounded.CreditCard, contentDescription = null, tint = IronColors.Emerald, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text("Dati Carta", style = MaterialTheme.typography.titleMedium, color = IronColors.Emerald)
+                            }
+                            if (entry.cardNumber.isNotBlank() || entry.cardCvv.isNotBlank() || entry.cardPin.isNotBlank()) {
+                                IconButton(onClick = { showCardSecret = !showCardSecret }) {
+                                    Icon(
+                                        imageVector = if (showCardSecret) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                        contentDescription = "Mostra/Nascondi dati carta",
+                                        tint = IronColors.Emerald
+                                    )
+                                }
+                            }
                         }
 
                         if (entry.cardHolder.isNotBlank()) {
@@ -278,8 +305,16 @@ fun EntryDetailScreen(
                         if (entry.cardNumber.isNotBlank()) {
                             DetailRow(
                                 label = "Numero Carta",
-                                value = if (showSecret) entry.cardNumber else "•••• •••• •••• " + entry.cardNumber.takeLast(4),
+                                value = if (showCardSecret) entry.cardNumber else "•••• •••• •••• " + entry.cardNumber.takeLast(4),
                                 monospace = true,
+                                extraAction = {
+                                    IconButton(onClick = { showCardSecret = !showCardSecret }) {
+                                        Icon(
+                                            if (showCardSecret) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                            contentDescription = "Mostra/Nascondi numero carta"
+                                        )
+                                    }
+                                },
                                 onCopy = { copyVal("Numero Carta", entry.cardNumber) }
                             )
                         }
@@ -291,16 +326,32 @@ fun EntryDetailScreen(
                         if (entry.cardCvv.isNotBlank()) {
                             DetailRow(
                                 label = "CVV",
-                                value = if (showSecret) entry.cardCvv else "•••",
+                                value = if (showCardSecret) entry.cardCvv else "•••",
                                 monospace = true,
+                                extraAction = {
+                                    IconButton(onClick = { showCardSecret = !showCardSecret }) {
+                                        Icon(
+                                            if (showCardSecret) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                            contentDescription = "Mostra/Nascondi CVV"
+                                        )
+                                    }
+                                },
                                 onCopy = { copyVal("CVV", entry.cardCvv) }
                             )
                         }
                         if (entry.cardPin.isNotBlank()) {
                             DetailRow(
                                 label = "PIN",
-                                value = if (showSecret) entry.cardPin else "••••",
+                                value = if (showCardSecret) entry.cardPin else "••••",
                                 monospace = true,
+                                extraAction = {
+                                    IconButton(onClick = { showCardSecret = !showCardSecret }) {
+                                        Icon(
+                                            if (showCardSecret) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                            contentDescription = "Mostra/Nascondi PIN"
+                                        )
+                                    }
+                                },
                                 onCopy = { copyVal("PIN", entry.cardPin) }
                             )
                         }
@@ -387,7 +438,11 @@ fun EntryDetailScreen(
                 }
             }
 
-            Text("Cartella: " + entry.category.trim().ifBlank { "Generale" }, style = MaterialTheme.typography.labelMedium, color = IronColors.Steel)
+            Text(
+                "Cartella: " + entry.category.trim().ifBlank { "Generale" },
+                style = MaterialTheme.typography.labelMedium,
+                color = IronColors.Steel
+            )
         }
     }
 }
