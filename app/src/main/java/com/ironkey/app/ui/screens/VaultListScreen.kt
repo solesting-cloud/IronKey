@@ -1,10 +1,12 @@
 package com.ironkey.app.ui.screens
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
@@ -12,6 +14,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -22,6 +25,7 @@ import com.ironkey.app.data.ExtraFieldsCodec
 import com.ironkey.app.data.VaultEntry
 import com.ironkey.app.security.ClipboardHelper
 import com.ironkey.app.ui.components.IronCard
+import com.ironkey.app.ui.components.IronStatPill
 import com.ironkey.app.ui.theme.IronColors
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -105,6 +109,9 @@ fun VaultListScreen(
         }
     }
 
+    val totpCount = remember(entries) { entries.count { it.totpSecret.isNotBlank() } }
+    val favCount = remember(entries) { entries.count { it.isFavorite } }
+
     Scaffold(
         containerColor = IronColors.Obsidian,
         topBar = {
@@ -112,9 +119,24 @@ fun VaultListScreen(
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = IronColors.Obsidian),
                 title = {
                     Column {
-                        Text("IRONKEY VAULT", style = MaterialTheme.typography.titleLarge)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("IRONKEY", style = MaterialTheme.typography.titleLarge)
+                            Spacer(Modifier.width(8.dp))
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = IronColors.CyanDim
+                            ) {
+                                Text(
+                                    text = "v3.0",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = IronColors.CyanAccent,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
                         Text(
-                            "${filtered.size} di ${entries.size} elementi · $selectedFolderFilter",
+                            "${filtered.size} visibili · Cartella: $selectedFolderFilter",
                             style = MaterialTheme.typography.labelMedium,
                             color = IronColors.Steel
                         )
@@ -143,6 +165,7 @@ fun VaultListScreen(
         floatingActionButton = {
             FloatingActionButton(
                 onClick = onAddNew,
+                shape = RoundedCornerShape(16.dp),
                 containerColor = IronColors.CyanAccent,
                 contentColor = IronColors.Obsidian
             ) {
@@ -157,11 +180,23 @@ fun VaultListScreen(
                 .padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
+            // Quick summary strip
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                IronStatPill(label = "Credenziali", value = entries.size.toString(), accent = IronColors.CyanAccent)
+                IronStatPill(label = "Codici 2FA", value = totpCount.toString(), accent = IronColors.Emerald)
+                IronStatPill(label = "Preferiti", value = favCount.toString(), accent = IronColors.Amber)
+            }
+
             OutlinedTextField(
                 value = query,
                 onValueChange = { query = it },
                 placeholder = { Text("Cerca account, sito, cartella...") },
-                leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, tint = IronColors.CyanAccent) },
                 trailingIcon = {
                     if (query.isNotEmpty()) {
                         IconButton(onClick = { query = "" }) {
@@ -171,7 +206,7 @@ fun VaultListScreen(
                 },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(12.dp)
+                shape = RoundedCornerShape(14.dp)
             )
 
             Row(
@@ -187,6 +222,7 @@ fun VaultListScreen(
                         selected = isSelected,
                         onClick = { chooseFolder(folder) },
                         label = { Text(folder) },
+                        shape = RoundedCornerShape(10.dp),
                         leadingIcon = {
                             Icon(
                                 imageVector = if (folder == "Tutte") Icons.Rounded.FolderOpen else Icons.Rounded.Folder,
@@ -209,8 +245,8 @@ fun VaultListScreen(
                 }
                 val canDeleteThisFolder = !selectedFolderFilter.equals("Generale", ignoreCase = true)
                 Surface(
-                    color = IronColors.Carbon,
-                    shape = RoundedCornerShape(10.dp),
+                    color = IronColors.Slate,
+                    shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
@@ -224,6 +260,7 @@ fun VaultListScreen(
                             text = "Cartella '$selectedFolderFilter' ($countInFolder)",
                             style = MaterialTheme.typography.bodySmall,
                             color = IronColors.Ivory,
+                            fontWeight = FontWeight.Medium,
                             modifier = Modifier.weight(1f),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -270,7 +307,7 @@ fun VaultListScreen(
                         )
                         Button(
                             onClick = onAddNew,
-                            shape = RoundedCornerShape(10.dp)
+                            shape = RoundedCornerShape(12.dp)
                         ) {
                             Icon(Icons.Rounded.Add, contentDescription = null)
                             Spacer(Modifier.width(6.dp))
@@ -282,9 +319,15 @@ fun VaultListScreen(
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
-                    contentPadding = PaddingValues(bottom = 84.dp)
+                    contentPadding = PaddingValues(bottom = 88.dp)
                 ) {
                     items(filtered) { item ->
+                        val iconTint = when (item.entryType()) {
+                            EntryType.CARD -> IronColors.Emerald
+                            EntryType.NOTE -> IronColors.VioletAccent
+                            EntryType.IDENTITY -> IronColors.Amber
+                            else -> IronColors.CyanAccent
+                        }
                         IronCard(
                             modifier = Modifier.fillMaxWidth(),
                             onClick = { onSelectEntry(item) }
@@ -295,16 +338,25 @@ fun VaultListScreen(
                                     .padding(14.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Icon(
-                                    imageVector = when (item.entryType()) {
-                                        EntryType.CARD -> Icons.Rounded.CreditCard
-                                        EntryType.NOTE -> Icons.Rounded.Description
-                                        EntryType.IDENTITY -> Icons.Rounded.Badge
-                                        else -> Icons.Rounded.Key
-                                    },
-                                    contentDescription = null,
-                                    tint = IronColors.CyanAccent
-                                )
+                                Box(
+                                    modifier = Modifier
+                                        .size(42.dp)
+                                        .clip(CircleShape)
+                                        .background(iconTint.copy(alpha = 0.14f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = when (item.entryType()) {
+                                            EntryType.CARD -> Icons.Rounded.CreditCard
+                                            EntryType.NOTE -> Icons.Rounded.Description
+                                            EntryType.IDENTITY -> Icons.Rounded.Badge
+                                            else -> Icons.Rounded.Key
+                                        },
+                                        contentDescription = null,
+                                        tint = iconTint,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
                                 Spacer(Modifier.width(12.dp))
                                 Column(modifier = Modifier.weight(1f)) {
                                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -365,7 +417,7 @@ fun VaultListScreen(
                                             onShowMessage("Password copiata (auto-pulizia ${clipboardClearSeconds}s)")
                                         }
                                     ) {
-                                        Icon(Icons.Rounded.ContentCopy, contentDescription = "Copia password", tint = IronColors.Ivory)
+                                        Icon(Icons.Rounded.ContentCopy, contentDescription = "Copia password", tint = IronColors.CyanAccent)
                                     }
                                 }
                             }

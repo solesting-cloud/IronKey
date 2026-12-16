@@ -11,17 +11,18 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 
 object IronColors {
-    val Obsidian = Color(0xFF050608)        // Deep OLED background
-    val Carbon = Color(0xFF0D1117)          // Primary card surface
-    val Slate = Color(0xFF161B22)           // Elevated surface / inputs
-    val TitaniumBorder = Color(0xFF28303D)  // Crisp hairline borders
-    val Ivory = Color(0xFFF4F6FA)           // Pure high-contrast primary text
-    val Steel = Color(0xFF8B949E)           // Secondary muted text
-    val CyanAccent = Color(0xFF38BDF8)      // Crisp electric ice-blue accent
-    val CyanDim = Color(0xFF0C2D42)         // Accent tint surface
-    val Emerald = Color(0xFF10B981)         // Secure / Strong
-    val Amber = Color(0xFFF59E0B)           // Warning / Fair
-    val Crimson = Color(0xFFEF4444)         // Danger / Weak
+    val Obsidian = Color(0xFF060911)
+    val Carbon = Color(0xFF0E1420)
+    val Slate = Color(0xFF151E2E)
+    val TitaniumBorder = Color(0xFF24324A)
+    val Ivory = Color(0xFFF8FAFC)
+    val Steel = Color(0xFF94A3B8)
+    val CyanAccent = Color(0xFF38BDF8)
+    val CyanDim = Color(0xFF0C2E47)
+    val Emerald = Color(0xFF10B981)
+    val Amber = Color(0xFFF59E0B)
+    val Crimson = Color(0xFFEF4444)
+    val VioletAccent = Color(0xFFA78BFA)
 }
 
 private val IronDarkColorScheme = darkColorScheme(
@@ -38,55 +39,76 @@ private val IronDarkColorScheme = darkColorScheme(
     surfaceVariant = IronColors.Slate,
     onSurfaceVariant = IronColors.Steel,
     outline = IronColors.TitaniumBorder,
-    outlineVariant = Color(0xFF1C212B),
     error = IronColors.Crimson,
     onError = IronColors.Ivory
 )
 
-val IronTypography = Typography(
+private val IronTypography = Typography(
     headlineLarge = TextStyle(
-        fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.Bold,
-        fontSize = 28.sp,
+        fontSize = 30.sp,
+        lineHeight = 36.sp,
+        fontWeight = FontWeight.ExtraBold,
         letterSpacing = (-0.5).sp,
         color = IronColors.Ivory
     ),
     headlineSmall = TextStyle(
-        fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.SemiBold,
-        fontSize = 20.sp,
-        letterSpacing = (-0.2).sp,
+        fontSize = 22.sp,
+        lineHeight = 28.sp,
+        fontWeight = FontWeight.Bold,
+        letterSpacing = (-0.3).sp,
+        color = IronColors.Ivory
+    ),
+    titleLarge = TextStyle(
+        fontSize = 19.sp,
+        lineHeight = 24.sp,
+        fontWeight = FontWeight.Bold,
+        letterSpacing = 0.2.sp,
         color = IronColors.Ivory
     ),
     titleMedium = TextStyle(
-        fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.SemiBold,
         fontSize = 16.sp,
+        lineHeight = 22.sp,
+        fontWeight = FontWeight.SemiBold,
         color = IronColors.Ivory
     ),
     titleSmall = TextStyle(
-        fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.Medium,
         fontSize = 14.sp,
+        lineHeight = 19.sp,
+        fontWeight = FontWeight.SemiBold,
+        color = IronColors.Ivory
+    ),
+    bodyLarge = TextStyle(
+        fontSize = 15.sp,
+        lineHeight = 22.sp,
+        fontWeight = FontWeight.Normal,
         color = IronColors.Ivory
     ),
     bodyMedium = TextStyle(
-        fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.Normal,
         fontSize = 14.sp,
+        lineHeight = 20.sp,
+        fontWeight = FontWeight.Normal,
         color = IronColors.Ivory
     ),
     bodySmall = TextStyle(
-        fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.Normal,
         fontSize = 12.sp,
+        lineHeight = 17.sp,
+        fontWeight = FontWeight.Normal,
         color = IronColors.Steel
     ),
+    labelLarge = TextStyle(
+        fontSize = 13.sp,
+        lineHeight = 16.sp,
+        fontWeight = FontWeight.SemiBold,
+        letterSpacing = 0.2.sp,
+        color = IronColors.Ivory
+    ),
     labelMedium = TextStyle(
-        fontFamily = FontFamily.Monospace,
+        fontSize = 11.sp,
+        lineHeight = 14.sp,
         fontWeight = FontWeight.Medium,
-        fontSize = 12.sp,
-        letterSpacing = 0.5.sp
+        letterSpacing = 0.4.sp,
+        color = IronColors.Steel,
+        fontFamily = FontFamily.SansSerif
     )
 )
 

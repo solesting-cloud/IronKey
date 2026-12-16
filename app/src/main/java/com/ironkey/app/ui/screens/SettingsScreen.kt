@@ -215,25 +215,49 @@ fun SettingsScreen(
             }
         }
 
-        // 3. AUTOFILL & QUICK TILE
+        // 3. AUTOFILL ANDROID & CHROME + QUICK TILE
         IronCard(modifier = Modifier.fillMaxWidth()) {
-            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Android Autofill & Riquadro Rapido", style = MaterialTheme.typography.titleMedium)
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Rounded.AutoFixHigh, contentDescription = null, tint = IronColors.CyanAccent)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Compilazione Automatica (Android & Chrome)", style = MaterialTheme.typography.titleMedium)
+                }
                 Text(
-                    "Abilita la compilazione automatica su Chrome e app, oppure aggiungi il riquadro 'IronKey Vault' nella tendina rapida di Android.",
+                    "Scegli tra IronKey e Google nelle impostazioni di sistema Android, oppure apri direttamente le impostazioni di Chrome per abilitare l'uso del servizio di compilazione automatica.",
                     style = MaterialTheme.typography.bodySmall
                 )
-                OutlinedButton(
-                    onClick = {
-                        val intent = Intent(Settings.ACTION_REQUEST_SET_AUTOFILL_SERVICE).apply {
-                            data = Uri.parse("package:${activity.packageName}")
-                        }
-                        runCatching { activity.startActivity(intent) }
-                            .onFailure { onShowMessage("Apri Impostazioni > Password e account > Compilazione automatica") }
-                    },
-                    shape = RoundedCornerShape(10.dp)
-                ) {
-                    Text("Configura Autofill Android")
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        onClick = {
+                            val intent = Intent(Settings.ACTION_REQUEST_SET_AUTOFILL_SERVICE).apply {
+                                data = Uri.parse("package:${activity.packageName}")
+                            }
+                            runCatching { activity.startActivity(intent) }
+                                .onFailure { onShowMessage("Apri Impostazioni > Password e account > Compilazione automatica") }
+                        },
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Text("Autofill Android", maxLines = 1)
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            val chromeIntent = Intent(Intent.ACTION_VIEW, Uri.parse("chrome://settings/autofill")).apply {
+                                setPackage("com.android.chrome")
+                            }
+                            val fallbackIntent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                                data = Uri.parse("package:com.android.chrome")
+                            }
+                            runCatching { activity.startActivity(chromeIntent) }
+                                .recoverCatching { activity.startActivity(fallbackIntent) }
+                                .onFailure { onShowMessage("Apri Chrome > Impostazioni > Gestore delle password") }
+                        },
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Text("Apri Chrome", color = IronColors.CyanAccent, maxLines = 1)
+                    }
                 }
             }
         }
