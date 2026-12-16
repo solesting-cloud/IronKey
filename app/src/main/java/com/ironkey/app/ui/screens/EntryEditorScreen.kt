@@ -49,40 +49,13 @@ private fun EntryTypeRegularButton(
         EntryType.NOTE -> Icons.Rounded.Description
         EntryType.IDENTITY -> Icons.Rounded.Badge
     }
-
-    if (selected) {
-        Button(
-            onClick = onClick,
-            modifier = modifier.height(44.dp),
-            shape = RoundedCornerShape(10.dp),
-            colors = ButtonDefaults.buttonColors(
-                containerColor = IronColors.CyanDim,
-                contentColor = IronColors.CyanAccent
-            ),
-            border = BorderStroke(1.5.dp, IronColors.CyanAccent),
-            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)
-        ) {
-            Icon(icon, contentDescription = null, modifier = Modifier.size(18.dp))
-            Spacer(Modifier.width(6.dp))
-            Text(type.label, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
-    } else {
-        OutlinedButton(
-            onClick = onClick,
-            modifier = modifier.height(44.dp),
-            shape = RoundedCornerShape(10.dp),
-            colors = ButtonDefaults.outlinedButtonColors(
-                containerColor = IronColors.Carbon,
-                contentColor = IronColors.Steel
-            ),
-            border = BorderStroke(1.dp, IronColors.TitaniumBorder),
-            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)
-        ) {
-            Icon(icon, contentDescription = null, modifier = Modifier.size(18.dp))
-            Spacer(Modifier.width(6.dp))
-            Text(type.label, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
-    }
+    com.ironkey.app.ui.components.Iron3DButton(
+        text = type.label,
+        icon = icon,
+        isPrimary = selected,
+        onClick = onClick,
+        modifier = modifier
+    )
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

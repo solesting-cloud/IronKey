@@ -31,6 +31,7 @@ data class VaultSecurityConfig(
     val biometricWrappedIvB64: String? = null,
     val autoLockSeconds: Int = 60,
     val clipboardClearSeconds: Int = 30,
+    val darkTheme: Boolean = true,
     val autoBackupEnabled: Boolean = false,
     val linkedSyncUri: String? = null,
     val lastSyncTimestamp: Long = 0L,
@@ -55,6 +56,7 @@ class VaultPreferences(private val context: Context) {
         val BIOMETRIC_WRAPPED_IV = stringPreferencesKey("biometric_wrapped_iv")
         val AUTO_LOCK_SECONDS = intPreferencesKey("auto_lock_seconds")
         val CLIPBOARD_CLEAR_SECONDS = intPreferencesKey("clipboard_clear_seconds")
+        val DARK_THEME = booleanPreferencesKey("dark_theme")
         val AUTO_BACKUP_ENABLED = booleanPreferencesKey("auto_backup_enabled")
         val LINKED_SYNC_URI = stringPreferencesKey("linked_sync_uri")
         val LAST_SYNC_TS = longPreferencesKey("last_sync_ts")
@@ -78,6 +80,7 @@ class VaultPreferences(private val context: Context) {
             biometricWrappedIvB64 = prefs[Keys.BIOMETRIC_WRAPPED_IV],
             autoLockSeconds = prefs[Keys.AUTO_LOCK_SECONDS] ?: 60,
             clipboardClearSeconds = prefs[Keys.CLIPBOARD_CLEAR_SECONDS] ?: 30,
+            darkTheme = prefs[Keys.DARK_THEME] ?: true,
             autoBackupEnabled = prefs[Keys.AUTO_BACKUP_ENABLED] ?: false,
             linkedSyncUri = prefs[Keys.LINKED_SYNC_URI],
             lastSyncTimestamp = prefs[Keys.LAST_SYNC_TS] ?: 0L,
@@ -151,6 +154,10 @@ class VaultPreferences(private val context: Context) {
 
     suspend fun setClipboardClearSeconds(seconds: Int) {
         context.dataStore.edit { it[Keys.CLIPBOARD_CLEAR_SECONDS] = seconds }
+    }
+
+    suspend fun setDarkTheme(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.DARK_THEME] = enabled }
     }
 
     suspend fun setAutoBackupEnabled(enabled: Boolean) {

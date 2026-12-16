@@ -57,8 +57,10 @@ class MainActivity : FragmentActivity() {
         captureIncomingIntent(intent, app)
 
         setContent {
-            IronKeyTheme {
-                IronKeyRoot(activity = this, app = app)
+            val themeCfg by app.session.preferences.configFlow.collectAsState(initial = null)
+            val isDark = themeCfg?.darkTheme ?: true
+            IronKeyTheme(darkTheme = isDark) {
+                IronKeyRoot(activity = this, app = app, isDarkTheme = isDark)
             }
         }
     }
@@ -111,7 +113,7 @@ private sealed class ActiveScreen {
 }
 
 @Composable
-private fun IronKeyRoot(activity: FragmentActivity, app: IronKeyApp) {
+private fun IronKeyRoot(activity: FragmentActivity, app: IronKeyApp, isDarkTheme: Boolean) {
     val session = app.session
     val categoryStore = remember { VaultCategoryStore(activity) }
     val customFolders by categoryStore.customFoldersFlow.collectAsState(initial = emptySet())
@@ -453,6 +455,12 @@ private fun IronKeyRoot(activity: FragmentActivity, app: IronKeyApp) {
                             when (currentTab) {
                                 MainTab.VAULT -> VaultListScreen(
                                     entries = entries,
+                                    isDarkTheme = isDarkTheme,
+                                    onToggleTheme = { dark ->
+                                        scope.launch(Dispatchers.IO) {
+                                            session.preferences.setDarkTheme(dark)
+                                        }
+                                    },
                                     availableFolders = availableFolders,
                                     selectedFolder = activeFolder,
                                     onSelectFolder = { folderName ->

@@ -32,6 +32,8 @@ import com.ironkey.app.ui.theme.IronColors
 @Composable
 fun VaultListScreen(
     entries: List<VaultEntry>,
+    isDarkTheme: Boolean = true,
+    onToggleTheme: (Boolean) -> Unit = {},
     availableFolders: List<String> = emptyList(),
     selectedFolder: String = "Tutte",
     onSelectFolder: (String) -> Unit = {},
@@ -143,6 +145,13 @@ fun VaultListScreen(
                     }
                 },
                 actions = {
+                    IconButton(onClick = { onToggleTheme(!isDarkTheme) }) {
+                        Icon(
+                            imageVector = if (isDarkTheme) Icons.Rounded.LightMode else Icons.Rounded.DarkMode,
+                            contentDescription = if (isDarkTheme) "Passa a Tema Chiaro" else "Passa a Tema Scuro",
+                            tint = if (isDarkTheme) IronColors.Amber else IronColors.CyanAccent
+                        )
+                    }
                     IconButton(
                         onClick = {
                             newFolderInput = ""

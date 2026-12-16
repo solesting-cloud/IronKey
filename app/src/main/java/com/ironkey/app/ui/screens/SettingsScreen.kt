@@ -28,6 +28,7 @@ import androidx.fragment.app.FragmentActivity
 import com.ironkey.app.data.VaultEntry
 import com.ironkey.app.data.VaultSessionManager
 import com.ironkey.app.security.KeystoreManager
+import com.ironkey.app.ui.components.Iron3DButton
 import com.ironkey.app.ui.components.IronCard
 import com.ironkey.app.ui.theme.IronColors
 import kotlinx.coroutines.Dispatchers
@@ -138,6 +139,52 @@ fun SettingsScreen(
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         Text("IMPOSTAZIONI", style = MaterialTheme.typography.headlineSmall)
+
+        // 0. THEME SELECTOR (CHIARO / SCURO) WITH 3D BUTTONS
+        IronCard(modifier = Modifier.fillMaxWidth(), borderColor = IronColors.CyanAccent) {
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = if (config?.darkTheme != false) Icons.Rounded.DarkMode else Icons.Rounded.LightMode,
+                        contentDescription = null,
+                        tint = IronColors.CyanAccent
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text("Aspetto & Tema Interfaccia 3D", style = MaterialTheme.typography.titleMedium)
+                }
+                Text(
+                    "Scegli tra la modalita Scuro Obsidian e la modalita Chiaro Ghiaccio con pulsanti 3D in rilievo.",
+                    style = MaterialTheme.typography.bodySmall
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    val isDark = config?.darkTheme ?: true
+                    Iron3DButton(
+                        text = "Tema Scuro",
+                        icon = Icons.Rounded.DarkMode,
+                        isPrimary = isDark,
+                        onClick = {
+                            scope.launch {
+                                session.preferences.setDarkTheme(true)
+                                onShowMessage("Tema Scuro attivato")
+                            }
+                        },
+                        modifier = Modifier.weight(1f)
+                    )
+                    Iron3DButton(
+                        text = "Tema Chiaro",
+                        icon = Icons.Rounded.LightMode,
+                        isPrimary = !isDark,
+                        onClick = {
+                            scope.launch {
+                                session.preferences.setDarkTheme(false)
+                                onShowMessage("Tema Chiaro attivato")
+                            }
+                        },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+        }
 
         // 1. GOOGLE DRIVE & PC SELF-OPENING VAULT FILE
         IronCard(modifier = Modifier.fillMaxWidth(), borderColor = IronColors.CyanAccent) {
