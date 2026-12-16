@@ -1,7 +1,10 @@
 package com.ironkey.app.ui.screens
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -14,20 +17,12 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import com.ironkey.app.data.EntryType
 import com.ironkey.app.data.VaultEntry
 import com.ironkey.app.security.ClipboardHelper
 import com.ironkey.app.security.TotpGenerator
 import com.ironkey.app.ui.components.IronCard
-import com.ironkey.app.ui.components.StrengthMeter
-import com.ironkey.app.ui.components.TotpCountdownRing
 import com.ironkey.app.ui.theme.IronColors
 import kotlinx.coroutines.delay
-import org.json.JSONArray
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -42,23 +37,42 @@ fun EntryDetailScreen(
 ) {
     val context = LocalContext.current
     var showSecret by remember { mutableStateOf(false) }
-    var nowMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
 
-    LaunchedEffect(entry.totpSecret) {
-        if (entry.totpSecret.isNotBlank()) {
+    val hasLoginData = entry.username.isNotBlank() ||
+        entry.password.isNotBlank() ||
+        entry.url.isNotBlank() ||
+        entry.totpSecret.isNotBlank()
+    val hasCardData = entry.cardHolder.isNotBlank() ||
+        entry.cardNumber.isNotBlank() ||
+        entry.cardExpiry.isNotBlank() ||
+        entry.cardCvv.isNotBlank() ||
+        entry.cardPin.isNotBlank()
+    val hasIdentityData = entry.documentNumber.isNotBlank() ||
+        (!hasCardData && entry.cardHolder.isNotBlank())
+    val hasNoteData = entry.notes.isNotBlank()
+
+    // Filter keys: "ALL" shows every present section; otherwise a specific section key ("LOGIN", "CARD", "IDENTITY", "NOTE")
+    var selectedSection by remember { mutableStateOf("ALL") }
+
+    if (entry.totpSecret.isNotBlank()) {
+        LaunchedEffect(Unit) {
             while (true) {
-                nowMillis = System.currentTimeMillis()
                 delay(1000L)
+                nowMs = System.currentTimeMillis()
             }
         }
     }
 
-    fun copyField(label: String, value: String) {
-        ClipboardHelper.copySensitive(context, label, value, clipboardClearSeconds)
+    fun copyVal(label: String, valStr: String) {
+        ClipboardHelper.copySensitive(
+            context = context,
+            label = label,
+            value = valStr,
+            clearAfterSeconds = clipboardClearSeconds
+        )
         onShowMessage("$label copiato (auto-pulizia ${clipboardClearSeconds}s)")
     }
-
-    val type = entry.entryType()
 
     Scaffold(
         containerColor = IronColors.Obsidian,
@@ -83,7 +97,7 @@ fun EntryDetailScreen(
                         Icon(Icons.Rounded.Edit, contentDescription = "Modifica", tint = IronColors.CyanAccent)
                     }
                     IconButton(onClick = onMoveToTrash) {
-                        Icon(Icons.Rounded.DeleteOutline, contentDescription = "Cestino", tint = IronColors.Crimson)
+                        Icon(Icons.Rounded.Delete, contentDescription = "Elimina", tint = IronColors.Crimson)
                     }
                 }
             )
@@ -97,193 +111,315 @@ fun EntryDetailScreen(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            if (entry.totpSecret.isNotBlank()) {
-                val code = TotpGenerator.generateCode(entry.totpSecret, nowMillis)
-                val rem = TotpGenerator.remainingSeconds(nowMillis)
-                val formattedCode = if (code.length == 6) "${code.substring(0, 3)} ${code.substring(3)}" else code
-                IronCard(
-                    modifier = Modifier.fillMaxWidth(),
-                    borderColor = IronColors.CyanAccent,
-                    onClick = { copyField("Codice 2FA", code) }
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(16.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column {
-                            Text("AUTENTICATORE 2FA (TOTP)", style = MaterialTheme.typography.labelMedium, color = IronColors.CyanAccent)
-                            Spacer(Modifier.height(4.dp))
-                            Text(
-                                text = formattedCode,
-                                fontFamily = FontFamily.Monospace,
-                                fontSize = 28.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = IronColors.Ivory
-                            )
-                        }
-                        TotpCountdownRing(remainingSeconds = rem)
-                    }
-                }
+            // Section selector chips so the user can view ALL sections or switch directly to Login / Carta / Documento / Nota Sicura
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                FilterChip(
+                    selected = selectedSection == "ALL",
+                    onClick = { selectedSection = "ALL" },
+                    label = { Text("Tutto") },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = IronColors.CyanDim,
+                        selectedLabelColor = IronColors.CyanAccent
+                    )
+                )
+                FilterChip(
+                    selected = selectedSection == "LOGIN",
+                    onClick = { selectedSection = "LOGIN" },
+                    label = { Text("Login") },
+                    leadingIcon = { Icon(Icons.Rounded.Key, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = IronColors.CyanDim,
+                        selectedLabelColor = IronColors.CyanAccent,
+                        selectedLeadingIconColor = IronColors.CyanAccent
+                    )
+                )
+                FilterChip(
+                    selected = selectedSection == "CARD",
+                    onClick = { selectedSection = "CARD" },
+                    label = { Text("Carta") },
+                    leadingIcon = { Icon(Icons.Rounded.CreditCard, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = IronColors.CyanDim,
+                        selectedLabelColor = IronColors.CyanAccent,
+                        selectedLeadingIconColor = IronColors.CyanAccent
+                    )
+                )
+                FilterChip(
+                    selected = selectedSection == "IDENTITY",
+                    onClick = { selectedSection = "IDENTITY" },
+                    label = { Text("Documento") },
+                    leadingIcon = { Icon(Icons.Rounded.Badge, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = IronColors.CyanDim,
+                        selectedLabelColor = IronColors.CyanAccent,
+                        selectedLeadingIconColor = IronColors.CyanAccent
+                    )
+                )
+                FilterChip(
+                    selected = selectedSection == "NOTE",
+                    onClick = { selectedSection = "NOTE" },
+                    label = { Text("Nota Sicura") },
+                    leadingIcon = { Icon(Icons.Rounded.Description, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = IronColors.CyanDim,
+                        selectedLabelColor = IronColors.CyanAccent,
+                        selectedLeadingIconColor = IronColors.CyanAccent
+                    )
+                )
             }
 
-            IronCard(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                    if (type == EntryType.LOGIN) {
-                        DetailField("Username / Email", entry.username) { copyField("Username", entry.username) }
-                        DetailSecretField(
-                            label = "Password",
-                            value = entry.password,
-                            revealed = showSecret,
-                            onToggleReveal = { showSecret = !showSecret },
-                            onCopy = { copyField("Password", entry.password) }
-                        )
-                        if (entry.password.isNotBlank()) {
-                            StrengthMeter(password = entry.password)
-                        }
-                        if (entry.url.isNotBlank()) {
-                            DetailField("Sito Web / App", entry.url) { copyField("URL", entry.url) }
-                        }
-                    }
-
-                    if (type == EntryType.CARD) {
-                        DetailField("Intestatario", entry.cardHolder) { copyField("Intestatario", entry.cardHolder) }
-                        DetailSecretField(
-                            label = "Numero Carta",
-                            value = entry.cardNumber,
-                            revealed = showSecret,
-                            onToggleReveal = { showSecret = !showSecret },
-                            onCopy = { copyField("Numero Carta", entry.cardNumber) }
-                        )
-                        DetailField("Scadenza", entry.cardExpiry) { copyField("Scadenza", entry.cardExpiry) }
-                        DetailSecretField(
-                            label = "CVV",
-                            value = entry.cardCvv,
-                            revealed = showSecret,
-                            onToggleReveal = { showSecret = !showSecret },
-                            onCopy = { copyField("CVV", entry.cardCvv) }
-                        )
-                        if (entry.cardPin.isNotBlank()) {
-                            DetailSecretField(
-                                label = "PIN",
-                                value = entry.cardPin,
-                                revealed = showSecret,
-                                onToggleReveal = { showSecret = !showSecret },
-                                onCopy = { copyField("PIN", entry.cardPin) }
-                            )
-                        }
-                    }
-
-                    if (type == EntryType.IDENTITY) {
-                        DetailField("Numero Documento / IBAN / CF", entry.documentNumber) {
-                            copyField("Documento", entry.documentNumber)
-                        }
-                    }
-
-                    if (entry.notes.isNotBlank()) {
-                        HorizontalDivider(color = IronColors.TitaniumBorder)
-                        DetailField("Note Sicure", entry.notes) { copyField("Note", entry.notes) }
-                    }
-                }
+            // 1. LOGIN & 2FA SECTION
+            val showLoginCard = when (selectedSection) {
+                "ALL" -> hasLoginData || (!hasCardData && !hasIdentityData && !hasNoteData)
+                "LOGIN" -> true
+                else -> false
             }
-
-            // Password History
-            val historyItems = remember(entry.passwordHistoryJson) {
-                runCatching {
-                    val arr = JSONArray(entry.passwordHistoryJson)
-                    (0 until arr.length()).map { i ->
-                        val obj = arr.getJSONObject(i)
-                        obj.optString("password") to obj.optLong("changedAt")
-                    }
-                }.getOrDefault(emptyList())
-            }
-
-            if (historyItems.isNotEmpty()) {
-                val fmt = remember { SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.ITALY) }
+            if (showLoginCard) {
                 IronCard(modifier = Modifier.fillMaxWidth()) {
-                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("STORICO PASSWORD (${historyItems.size})", style = MaterialTheme.typography.labelMedium, color = IronColors.Steel)
-                        historyItems.reversed().forEach { (oldPw, ts) ->
+                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Rounded.Key, contentDescription = null, tint = IronColors.CyanAccent, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("Credenziali Login & Account", style = MaterialTheme.typography.titleMedium, color = IronColors.CyanAccent)
+                        }
+
+                        if (entry.username.isNotBlank()) {
+                            DetailRow("Username / Email", entry.username, false) {
+                                copyVal("Username", entry.username)
+                            }
+                        }
+
+                        if (entry.password.isNotBlank()) {
+                            DetailRow(
+                                label = "Password",
+                                value = if (showSecret) entry.password else "••••••••••••",
+                                monospace = true,
+                                extraAction = {
+                                    IconButton(onClick = { showSecret = !showSecret }) {
+                                        Icon(
+                                            if (showSecret) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                            contentDescription = "Mostra/Nascondi"
+                                        )
+                                    }
+                                },
+                                onCopy = { copyVal("Password", entry.password) }
+                            )
+                        }
+
+                        if (entry.url.isNotBlank()) {
+                            DetailRow("Sito / URL", entry.url, false) {
+                                copyVal("URL", entry.url)
+                            }
+                        }
+
+                        if (entry.totpSecret.isNotBlank()) {
+                            val code = remember(entry.totpSecret, nowMs / 30_000L) {
+                                TotpGenerator.generateCode(entry.totpSecret, nowMs)
+                            }
+                            val rem = TotpGenerator.remainingSeconds(nowMs)
+                            HorizontalDivider(color = IronColors.TitaniumBorder)
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Column(Modifier.weight(1f)) {
+                                Column {
+                                    Text("Codice 2FA TOTP", style = MaterialTheme.typography.labelMedium, color = IronColors.CyanAccent)
                                     Text(
-                                        if (showSecret) oldPw else "••••••••••••",
-                                        fontFamily = FontFamily.Monospace,
-                                        style = MaterialTheme.typography.bodyMedium
+                                        text = code,
+                                        style = MaterialTheme.typography.headlineMedium.copy(fontFamily = FontFamily.Monospace),
+                                        color = IronColors.CyanAccent,
+                                        fontWeight = FontWeight.Bold
                                     )
-                                    Text(fmt.format(Date(ts)), style = MaterialTheme.typography.bodySmall)
+                                    Text("Scade tra ${rem}s", style = MaterialTheme.typography.bodySmall)
                                 }
-                                IconButton(onClick = { copyField("Vecchia password", oldPw) }) {
-                                    Icon(Icons.Rounded.ContentCopy, contentDescription = "Copia", tint = IronColors.Steel)
+                                IconButton(onClick = { copyVal("Codice 2FA", code) }) {
+                                    Icon(Icons.Rounded.ContentCopy, contentDescription = "Copia 2FA")
                                 }
                             }
+                        }
+
+                        if (!hasLoginData) {
+                            Text(
+                                "Nessun dato di login salvato su questa voce. Puoi aggiungerli in Modifica.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = IronColors.Steel
+                            )
                         }
                     }
                 }
             }
+
+            // 2. CARTA SECTION
+            val showCardSection = when (selectedSection) {
+                "ALL" -> hasCardData
+                "CARD" -> true
+                else -> false
+            }
+            if (showCardSection) {
+                IronCard(modifier = Modifier.fillMaxWidth()) {
+                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Rounded.CreditCard, contentDescription = null, tint = IronColors.Emerald, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("Dati Carta", style = MaterialTheme.typography.titleMedium, color = IronColors.Emerald)
+                        }
+
+                        if (entry.cardHolder.isNotBlank()) {
+                            DetailRow("Intestatario", entry.cardHolder, false) {
+                                copyVal("Intestatario", entry.cardHolder)
+                            }
+                        }
+                        if (entry.cardNumber.isNotBlank()) {
+                            DetailRow(
+                                label = "Numero Carta",
+                                value = if (showSecret) entry.cardNumber else "•••• •••• •••• " + entry.cardNumber.takeLast(4),
+                                monospace = true,
+                                onCopy = { copyVal("Numero Carta", entry.cardNumber) }
+                            )
+                        }
+                        if (entry.cardExpiry.isNotBlank()) {
+                            DetailRow("Scadenza", entry.cardExpiry, true) {
+                                copyVal("Scadenza", entry.cardExpiry)
+                            }
+                        }
+                        if (entry.cardCvv.isNotBlank()) {
+                            DetailRow(
+                                label = "CVV",
+                                value = if (showSecret) entry.cardCvv else "•••",
+                                monospace = true,
+                                onCopy = { copyVal("CVV", entry.cardCvv) }
+                            )
+                        }
+                        if (entry.cardPin.isNotBlank()) {
+                            DetailRow(
+                                label = "PIN",
+                                value = if (showSecret) entry.cardPin else "••••",
+                                monospace = true,
+                                onCopy = { copyVal("PIN", entry.cardPin) }
+                            )
+                        }
+                        if (!hasCardData) {
+                            Text(
+                                "Nessun dato carta salvato su questa voce. Puoi aggiungerli in Modifica.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = IronColors.Steel
+                            )
+                        }
+                    }
+                }
+            }
+
+            // 3. DOCUMENTO SECTION
+            val showIdentitySection = when (selectedSection) {
+                "ALL" -> hasIdentityData
+                "IDENTITY" -> true
+                else -> false
+            }
+            if (showIdentitySection) {
+                IronCard(modifier = Modifier.fillMaxWidth()) {
+                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Rounded.Badge, contentDescription = null, tint = IronColors.Amber, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("Dati Documento", style = MaterialTheme.typography.titleMedium, color = IronColors.Amber)
+                        }
+
+                        if (entry.cardHolder.isNotBlank()) {
+                            DetailRow("Intestatario / Nome", entry.cardHolder, false) {
+                                copyVal("Intestatario", entry.cardHolder)
+                            }
+                        }
+                        if (entry.documentNumber.isNotBlank()) {
+                            DetailRow("Numero Documento / CF", entry.documentNumber, true) {
+                                copyVal("Documento", entry.documentNumber)
+                            }
+                        }
+                        if (!hasIdentityData) {
+                            Text(
+                                "Nessun dato documento salvato su questa voce. Puoi aggiungerli in Modifica.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = IronColors.Steel
+                            )
+                        }
+                    }
+                }
+            }
+
+            // 4. NOTA SICURA SECTION
+            val showNoteSection = when (selectedSection) {
+                "ALL" -> hasNoteData
+                "NOTE" -> true
+                else -> false
+            }
+            if (showNoteSection) {
+                IronCard(modifier = Modifier.fillMaxWidth()) {
+                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Rounded.Description, contentDescription = null, tint = IronColors.CyanAccent, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("Nota Sicura", style = MaterialTheme.typography.titleMedium, color = IronColors.CyanAccent)
+                        }
+
+                        if (entry.notes.isNotBlank()) {
+                            Text(entry.notes, style = MaterialTheme.typography.bodyMedium)
+                            TextButton(
+                                onClick = { copyVal("Nota Sicura", entry.notes) },
+                                contentPadding = PaddingValues(0.dp)
+                            ) {
+                                Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Copia Nota")
+                            }
+                        } else {
+                            Text(
+                                "Nessuna nota salvata su questa voce. Puoi aggiungerla in Modifica.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = IronColors.Steel
+                            )
+                        }
+                    }
+                }
+            }
+
+            Text("Cartella: " + entry.category.trim().ifBlank { "Generale" }, style = MaterialTheme.typography.labelMedium, color = IronColors.Steel)
         }
     }
 }
 
 @Composable
-private fun DetailField(label: String, value: String, onCopy: () -> Unit) {
-    if (value.isBlank()) return
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text(label, style = MaterialTheme.typography.bodySmall)
-            Spacer(Modifier.height(2.dp))
-            Text(value, style = MaterialTheme.typography.bodyMedium)
-        }
-        IconButton(onClick = onCopy) {
-            Icon(Icons.Rounded.ContentCopy, contentDescription = "Copia", tint = IronColors.CyanAccent)
-        }
-    }
-}
-
-@Composable
-private fun DetailSecretField(
+private fun DetailRow(
     label: String,
     value: String,
-    revealed: Boolean,
-    onToggleReveal: () -> Unit,
+    monospace: Boolean,
+    extraAction: (@Composable () -> Unit)? = null,
     onCopy: () -> Unit
 ) {
-    if (value.isBlank()) return
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
         Column(modifier = Modifier.weight(1f)) {
-            Text(label, style = MaterialTheme.typography.bodySmall)
+            Text(label, style = MaterialTheme.typography.labelMedium, color = IronColors.Steel)
             Spacer(Modifier.height(2.dp))
             Text(
-                text = if (revealed) value else "•".repeat(value.length.coerceIn(8, 18)),
-                fontFamily = FontFamily.Monospace,
-                style = MaterialTheme.typography.bodyMedium
+                text = value,
+                style = if (monospace) {
+                    MaterialTheme.typography.bodyLarge.copy(fontFamily = FontFamily.Monospace)
+                } else {
+                    MaterialTheme.typography.bodyLarge
+                }
             )
         }
-        Row {
-            IconButton(onClick = onToggleReveal) {
-                Icon(
-                    if (revealed) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
-                    contentDescription = "Rivela",
-                    tint = IronColors.Steel
-                )
-            }
-            IconButton(onClick = onCopy) {
-                Icon(Icons.Rounded.ContentCopy, contentDescription = "Copia", tint = IronColors.CyanAccent)
-            }
+        extraAction?.invoke()
+        IconButton(onClick = onCopy) {
+            Icon(Icons.Rounded.ContentCopy, contentDescription = "Copia $label")
         }
     }
 }

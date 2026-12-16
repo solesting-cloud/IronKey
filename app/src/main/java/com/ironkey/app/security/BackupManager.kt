@@ -219,7 +219,14 @@ object BackupManager {
 
   <div id="vaultPanel" class="hidden">
     <div class="card" style="padding:14px;">
-      <input type="text" id="searchInput" placeholder="Cerca per titolo, username, sito o categoria..." oninput="renderEntries()" />
+      <input type="text" id="searchInput" placeholder="Cerca per titolo, username, carta, documento, note o cartella..." oninput="renderEntries()" />
+      <div class="row" style="margin-top:10px;flex-wrap:wrap;gap:6px;" id="typeFilterBar">
+        <button type="button" class="secondary" data-filter="ALL" onclick="setSectionFilter('ALL')">Tutti i dati</button>
+        <button type="button" class="secondary" data-filter="LOGIN" onclick="setSectionFilter('LOGIN')">Login</button>
+        <button type="button" class="secondary" data-filter="CARD" onclick="setSectionFilter('CARD')">Carta</button>
+        <button type="button" class="secondary" data-filter="IDENTITY" onclick="setSectionFilter('IDENTITY')">Documento</button>
+        <button type="button" class="secondary" data-filter="NOTE" onclick="setSectionFilter('NOTE')">Note Sicure</button>
+      </div>
     </div>
     <div id="entriesContainer"></div>
   </div>
@@ -286,7 +293,7 @@ async function decryptVault() {
     document.getElementById('vaultPanel').classList.remove('hidden');
     document.getElementById('lockBtn').classList.remove('hidden');
     document.getElementById('headerSub').textContent = decryptedEntries.length + ' elementi sbloccati · 100% Offline';
-    renderEntries();
+    setSectionFilter('ALL');
     startTotpLoop();
   } catch (e) {
     errBox.textContent = 'Password errata: impossibile decifrare il vault.';
@@ -355,15 +362,36 @@ function startTotpLoop() {
   totpTimer = setInterval(refreshTotpWidgets, 1000);
 }
 
+let activeSectionFilter = 'ALL';
+
+function setSectionFilter(sec) {
+  activeSectionFilter = sec;
+  document.querySelectorAll('#typeFilterBar button').forEach(btn => {
+    const isAct = btn.getAttribute('data-filter') === sec;
+    btn.style.borderColor = isAct ? 'var(--cyan)' : 'var(--border)';
+    btn.style.color = isAct ? 'var(--cyan)' : 'var(--ivory)';
+  });
+  renderEntries();
+}
+
 function renderEntries() {
   const q = (document.getElementById('searchInput').value || '').toLowerCase().trim();
-  const list = decryptedEntries.filter(e =>
-    !q ||
-    (e.title || '').toLowerCase().includes(q) ||
-    (e.username || '').toLowerCase().includes(q) ||
-    (e.url || '').toLowerCase().includes(q) ||
-    (e.category || '').toLowerCase().includes(q)
-  );
+  const list = decryptedEntries.filter(e => {
+    const matchesQ = !q ||
+      (e.title || '').toLowerCase().includes(q) ||
+      (e.username || '').toLowerCase().includes(q) ||
+      (e.url || '').toLowerCase().includes(q) ||
+      (e.cardHolder || '').toLowerCase().includes(q) ||
+      (e.documentNumber || '').toLowerCase().includes(q) ||
+      (e.notes || '').toLowerCase().includes(q) ||
+      (e.category || '').toLowerCase().includes(q);
+    if (!matchesQ) return false;
+    if (activeSectionFilter === 'LOGIN') return Boolean(e.username || e.password || e.url || e.totpSecret);
+    if (activeSectionFilter === 'CARD') return Boolean(e.cardHolder || e.cardNumber || e.cardExpiry || e.cardCvv || e.cardPin);
+    if (activeSectionFilter === 'IDENTITY') return Boolean(e.documentNumber || e.cardHolder);
+    if (activeSectionFilter === 'NOTE') return Boolean(e.notes);
+    return true;
+  });
   const container = document.getElementById('entriesContainer');
   if (!list.length) {
     container.innerHTML = '<div class="card sub">Nessun elemento trovato.</div>';
@@ -371,15 +399,16 @@ function renderEntries() {
   }
   container.innerHTML = list.map((e, idx) => {
     const fields = [];
-    if (e.username) fields.push(['Username', e.username, false]);
+    if (e.username) fields.push(['Username / Email', e.username, false]);
     if (e.password) fields.push(['Password', e.password, true]);
-    if (e.url) fields.push(['Sito Web', e.url, false]);
+    if (e.url) fields.push(['Sito Web / URL', e.url, false]);
     if (e.cardHolder) fields.push(['Intestatario', e.cardHolder, false]);
     if (e.cardNumber) fields.push(['Numero Carta', e.cardNumber, true]);
-    if (e.cardExpiry) fields.push(['Scadenza', e.cardExpiry, false]);
+    if (e.cardExpiry) fields.push(['Scadenza Carta', e.cardExpiry, false]);
     if (e.cardCvv) fields.push(['CVV', e.cardCvv, true]);
-    if (e.documentNumber) fields.push(['Documento', e.documentNumber, false]);
-    if (e.notes) fields.push(['Note', e.notes, false]);
+    if (e.cardPin) fields.push(['PIN Carta', e.cardPin, true]);
+    if (e.documentNumber) fields.push(['Documento / CF', e.documentNumber, false]);
+    if (e.notes) fields.push(['Nota Sicura', e.notes, false]);
 
     const rowsHtml = fields.map(([lbl, val, secret], fIdx) => `
       <div class="field">

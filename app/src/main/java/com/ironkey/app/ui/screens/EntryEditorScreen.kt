@@ -279,6 +279,14 @@ fun EntryEditorScreen(
                 modifier = Modifier.fillMaxWidth()
             )
 
+            if (selectedType != EntryType.LOGIN) {
+                Text(
+                    text = "I campi Login / Password / 2FA restano salvati sulla stessa voce e sono consultabili nei dettagli.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = IronColors.Steel
+                )
+            }
+
             when (selectedType) {
                 EntryType.LOGIN -> {
                     OutlinedTextField(
