@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
@@ -26,6 +27,7 @@ class VaultCategoryStore(private val context: Context) {
         )
         private val CUSTOM_FOLDERS_KEY = stringSetPreferencesKey("custom_folders_set")
         private val DELETED_FOLDERS_KEY = stringSetPreferencesKey("deleted_folders_set")
+        private val ACTIVE_FOLDER_KEY = stringPreferencesKey("active_folder_filter")
     }
 
     val customFoldersFlow: Flow<Set<String>> = context.categoryDataStore.data.map { prefs ->
@@ -34,6 +36,17 @@ class VaultCategoryStore(private val context: Context) {
 
     val deletedFoldersFlow: Flow<Set<String>> = context.categoryDataStore.data.map { prefs ->
         prefs[DELETED_FOLDERS_KEY]?.map { it.trim() }?.filter { it.isNotBlank() }?.toSet() ?: emptySet()
+    }
+
+    val activeFolderFlow: Flow<String> = context.categoryDataStore.data.map { prefs ->
+        prefs[ACTIVE_FOLDER_KEY]?.trim()?.ifBlank { "Tutte" } ?: "Tutte"
+    }
+
+    suspend fun setActiveFolder(folderName: String) {
+        val cleaned = folderName.trim().ifBlank { "Tutte" }
+        context.categoryDataStore.edit { prefs ->
+            prefs[ACTIVE_FOLDER_KEY] = cleaned
+        }
     }
 
     suspend fun createFolder(rawName: String): String? {
@@ -50,6 +63,7 @@ class VaultCategoryStore(private val context: Context) {
                 current.add(cleaned)
                 prefs[CUSTOM_FOLDERS_KEY] = current
             }
+            prefs[ACTIVE_FOLDER_KEY] = cleaned
         }
         return cleaned
     }
@@ -79,6 +93,7 @@ class VaultCategoryStore(private val context: Context) {
 
             prefs[CUSTOM_FOLDERS_KEY] = current
             prefs[DELETED_FOLDERS_KEY] = deleted
+            prefs[ACTIVE_FOLDER_KEY] = newCleaned
         }
         return newCleaned
     }
@@ -94,6 +109,7 @@ class VaultCategoryStore(private val context: Context) {
             val deleted = prefs[DELETED_FOLDERS_KEY]?.toMutableSet() ?: mutableSetOf()
             deleted.add(target)
             prefs[DELETED_FOLDERS_KEY] = deleted
+            prefs[ACTIVE_FOLDER_KEY] = "Tutte"
         }
     }
 }

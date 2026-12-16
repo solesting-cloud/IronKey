@@ -1,5 +1,6 @@
 package com.ironkey.app.ui.screens
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -7,15 +8,21 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Badge
+import androidx.compose.material.icons.rounded.CreditCard
+import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.ironkey.app.data.EntryType
 import com.ironkey.app.data.VaultEntry
@@ -33,11 +40,79 @@ private fun buildRandomVaultPassword(length: Int = 20): String {
     return sb.toString()
 }
 
+@Composable
+private fun EntryTypeRegularButton(
+    type: EntryType,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val icon = when (type) {
+        EntryType.LOGIN -> Icons.Rounded.Key
+        EntryType.CARD -> Icons.Rounded.CreditCard
+        EntryType.NOTE -> Icons.Rounded.Description
+        EntryType.IDENTITY -> Icons.Rounded.Badge
+    }
+
+    if (selected) {
+        Button(
+            onClick = onClick,
+            modifier = modifier.height(44.dp),
+            shape = RoundedCornerShape(10.dp),
+            colors = ButtonDefaults.buttonColors(
+                containerColor = IronColors.CyanDim,
+                contentColor = IronColors.CyanAccent
+            ),
+            border = BorderStroke(1.5.dp, IronColors.CyanAccent),
+            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp)
+            )
+            Spacer(Modifier.width(6.dp))
+            Text(
+                text = type.label,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    } else {
+        OutlinedButton(
+            onClick = onClick,
+            modifier = modifier.height(44.dp),
+            shape = RoundedCornerShape(10.dp),
+            colors = ButtonDefaults.outlinedButtonColors(
+                containerColor = IronColors.Carbon,
+                contentColor = IronColors.Steel
+            ),
+            border = BorderStroke(1.dp, IronColors.TitaniumBorder),
+            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp)
+            )
+            Spacer(Modifier.width(6.dp))
+            Text(
+                text = type.label,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun EntryEditorScreen(
     existing: VaultEntry?,
     availableFolders: List<String> = emptyList(),
+    preferredDefaultFolder: String = "Generale",
     onCreateFolder: (String) -> Unit = {},
     scannedTotpSecret: String?,
     scannedTotpIssuer: String?,
@@ -61,13 +136,18 @@ fun EntryEditorScreen(
     var cardPin by remember { mutableStateOf(existing?.cardPin ?: "") }
     var documentNumber by remember { mutableStateOf(existing?.documentNumber ?: "") }
     var notes by remember { mutableStateOf(existing?.notes ?: "") }
-    var category by remember {
-        mutableStateOf(
-            existing?.category?.trim()?.ifBlank {
-                availableFolders.firstOrNull { !it.equals("Tutti", ignoreCase = true) } ?: "Generale"
-            } ?: (availableFolders.firstOrNull { !it.equals("Tutti", ignoreCase = true) } ?: "Generale")
-        )
+
+    val initialCategory = remember(existing, preferredDefaultFolder) {
+        val existingCat = existing?.category?.trim()
+        if (!existingCat.isNullOrBlank()) {
+            existingCat
+        } else if (preferredDefaultFolder.isNotBlank() && !preferredDefaultFolder.equals("Tutte", ignoreCase = true)) {
+            preferredDefaultFolder.trim()
+        } else {
+            "Generale"
+        }
     }
+    var category by remember { mutableStateOf(initialCategory) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(scannedTotpSecret, scannedTotpIssuer) {
@@ -143,12 +223,40 @@ fun EntryEditorScreen(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                EntryType.entries.forEach { t ->
-                    FilterChip(
-                        selected = selectedType == t,
-                        onClick = { selectedType = t },
-                        label = { Text(t.label) }
+            // Neat 2x2 grid of regular rectangular type buttons
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    EntryTypeRegularButton(
+                        type = EntryType.LOGIN,
+                        selected = selectedType == EntryType.LOGIN,
+                        onClick = { selectedType = EntryType.LOGIN },
+                        modifier = Modifier.weight(1f)
+                    )
+                    EntryTypeRegularButton(
+                        type = EntryType.CARD,
+                        selected = selectedType == EntryType.CARD,
+                        onClick = { selectedType = EntryType.CARD },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    EntryTypeRegularButton(
+                        type = EntryType.NOTE,
+                        selected = selectedType == EntryType.NOTE,
+                        onClick = { selectedType = EntryType.NOTE },
+                        modifier = Modifier.weight(1f)
+                    )
+                    EntryTypeRegularButton(
+                        type = EntryType.IDENTITY,
+                        selected = selectedType == EntryType.IDENTITY,
+                        onClick = { selectedType = EntryType.IDENTITY },
+                        modifier = Modifier.weight(1f)
                     )
                 }
             }
@@ -189,7 +297,7 @@ fun EntryEditorScreen(
                         modifier = Modifier.fillMaxWidth(),
                         visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
                         trailingIcon = {
-                            Row {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
                                 IconButton(
                                     onClick = {
                                         password = buildRandomVaultPassword(20)

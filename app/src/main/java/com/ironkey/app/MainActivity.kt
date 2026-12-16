@@ -111,6 +111,7 @@ private fun IronKeyRoot(activity: FragmentActivity, app: IronKeyApp) {
     val categoryStore = remember { VaultCategoryStore(activity) }
     val customFolders by categoryStore.customFoldersFlow.collectAsState(initial = emptySet())
     val deletedFolders by categoryStore.deletedFoldersFlow.collectAsState(initial = emptySet())
+    val activeFolder by categoryStore.activeFolderFlow.collectAsState(initial = "Tutte")
     val vaultState by session.state.collectAsState()
     val config by session.preferences.configFlow.collectAsState(initial = null)
     val scope = rememberCoroutineScope()
@@ -431,6 +432,12 @@ private fun IronKeyRoot(activity: FragmentActivity, app: IronKeyApp) {
                                 MainTab.VAULT -> VaultListScreen(
                                     entries = entries,
                                     availableFolders = availableFolders,
+                                    selectedFolder = activeFolder,
+                                    onSelectFolder = { folderName ->
+                                        scope.launch(Dispatchers.IO) {
+                                            categoryStore.setActiveFolder(folderName)
+                                        }
+                                    },
                                     onCreateFolder = { folderName ->
                                         scope.launch(Dispatchers.IO) {
                                             categoryStore.createFolder(folderName)
@@ -475,6 +482,7 @@ private fun IronKeyRoot(activity: FragmentActivity, app: IronKeyApp) {
                                                         updatedAt = System.currentTimeMillis()
                                                     )
                                                 )
+                                                categoryStore.setActiveFolder(targetFolder)
                                             }
                                         }
                                     },
@@ -652,6 +660,7 @@ private fun IronKeyRoot(activity: FragmentActivity, app: IronKeyApp) {
                             EntryEditorScreen(
                                 existing = screen.entry,
                                 availableFolders = availableFolders,
+                                preferredDefaultFolder = activeFolder,
                                 onCreateFolder = { folderName ->
                                     scope.launch(Dispatchers.IO) {
                                         categoryStore.createFolder(folderName)
@@ -667,11 +676,15 @@ private fun IronKeyRoot(activity: FragmentActivity, app: IronKeyApp) {
                                     activeScreen = ActiveScreen.QrScanner(returnToEditor = true)
                                 },
                                 onSave = { saved ->
+                                    val savedCat = saved.category.trim().ifBlank { "Generale" }
                                     scope.launch(Dispatchers.IO) {
-                                        runCatching { dao.upsert(saved) }
+                                        runCatching {
+                                            dao.upsert(saved)
+                                            categoryStore.setActiveFolder(savedCat)
+                                        }
                                     }
                                     activeScreen = ActiveScreen.Tabs
-                                    showMsg("Salvato nel vault")
+                                    showMsg("Salvato in '$savedCat'")
                                 },
                                 onCancel = { activeScreen = ActiveScreen.Tabs }
                             )

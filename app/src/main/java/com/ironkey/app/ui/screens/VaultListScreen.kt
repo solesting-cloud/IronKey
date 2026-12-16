@@ -26,6 +26,8 @@ import com.ironkey.app.ui.theme.IronColors
 fun VaultListScreen(
     entries: List<VaultEntry>,
     availableFolders: List<String> = emptyList(),
+    selectedFolder: String = "Tutte",
+    onSelectFolder: (String) -> Unit = {},
     onCreateFolder: (String) -> Unit = {},
     onRenameFolder: (String, String) -> Unit = { _, _ -> },
     onDeleteFolder: (String) -> Unit = {},
@@ -38,7 +40,12 @@ fun VaultListScreen(
 ) {
     val context = LocalContext.current
     var query by remember { mutableStateOf("") }
-    var selectedFolderFilter by remember { mutableStateOf("Tutte") }
+    var selectedFolderFilter by remember(selectedFolder) { mutableStateOf(selectedFolder) }
+
+    fun setFolder(folder: String) {
+        setFolder(folder)
+        onSelectFolder(folder)
+    }
 
     var showNewFolderDialog by remember { mutableStateOf(false) }
     var newFolderInput by remember { mutableStateOf("") }
@@ -163,7 +170,7 @@ fun VaultListScreen(
                     val isSelected = folder.equals(selectedFolderFilter, ignoreCase = true)
                     FilterChip(
                         selected = isSelected,
-                        onClick = { selectedFolderFilter = folder },
+                        onClick = { setFolder(folder) },
                         label = { Text(folder) },
                         leadingIcon = {
                             Icon(
@@ -377,7 +384,7 @@ fun VaultListScreen(
                         }
                         showNewFolderDialog = false
                         onCreateFolder(trimmed)
-                        selectedFolderFilter = trimmed
+                        setFolder(trimmed)
                         onShowMessage("Cartella '$trimmed' creata")
                     }
                 ) {
@@ -424,7 +431,7 @@ fun VaultListScreen(
                         folderToRename = null
                         if (!cleaned.equals(targetRename, ignoreCase = true)) {
                             onRenameFolder(targetRename, cleaned)
-                            selectedFolderFilter = cleaned
+                            setFolder(cleaned)
                             onShowMessage("Cartella rinominata in '$cleaned'")
                         }
                     }
@@ -461,7 +468,7 @@ fun VaultListScreen(
                     onClick = {
                         folderToDelete = null
                         onDeleteFolder(targetDelete)
-                        selectedFolderFilter = "Tutte"
+                        setFolder("Tutte")
                         onShowMessage("Cartella '$targetDelete' eliminata")
                     }
                 ) {
