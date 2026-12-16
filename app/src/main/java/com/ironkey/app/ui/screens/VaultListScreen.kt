@@ -16,6 +16,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.ironkey.app.data.EntryType
 import com.ironkey.app.data.VaultEntry
 import com.ironkey.app.security.ClipboardHelper
 import com.ironkey.app.ui.components.IronCard
@@ -40,11 +41,22 @@ fun VaultListScreen(
 ) {
     val context = LocalContext.current
     var query by remember { mutableStateOf("") }
-    var selectedFolderFilter by remember(selectedFolder) { mutableStateOf(selectedFolder) }
+    var selectedFolderFilter by remember {
+        mutableStateOf(selectedFolder.trim().ifBlank { "Tutte" })
+    }
+    var didSyncInitialFolder by remember { mutableStateOf(false) }
 
-    fun setFolder(folder: String) {
-        setFolder(folder)
-        onSelectFolder(folder)
+    LaunchedEffect(selectedFolder) {
+        if (!didSyncInitialFolder && selectedFolder.isNotBlank()) {
+            didSyncInitialFolder = true
+            selectedFolderFilter = selectedFolder.trim()
+        }
+    }
+
+    fun chooseFolder(folder: String) {
+        val cleaned = folder.trim().ifBlank { "Tutte" }
+        selectedFolderFilter = cleaned
+        onSelectFolder(cleaned)
     }
 
     var showNewFolderDialog by remember { mutableStateOf(false) }
@@ -77,9 +89,10 @@ fun VaultListScreen(
 
     val filtered = remember(entries, query, selectedFolderFilter) {
         val q = query.trim().lowercase()
+        val activeFolder = selectedFolderFilter.trim()
         entries.filter { e ->
-            val matchesFolder = selectedFolderFilter == "Tutte" ||
-                e.category.trim().equals(selectedFolderFilter.trim(), ignoreCase = true)
+            val matchesFolder = activeFolder == "Tutte" ||
+                e.category.trim().equals(activeFolder, ignoreCase = true)
             val matchesQuery = q.isEmpty() ||
                 e.title.lowercase().contains(q) ||
                 e.username.lowercase().contains(q) ||
@@ -99,7 +112,7 @@ fun VaultListScreen(
                     Column {
                         Text("IRONKEY VAULT", style = MaterialTheme.typography.titleLarge)
                         Text(
-                            "${filtered.size} di ${entries.size} elementi · Cartella: $selectedFolderFilter",
+                            "${filtered.size} di ${entries.size} elementi · $selectedFolderFilter",
                             style = MaterialTheme.typography.labelMedium,
                             color = IronColors.Steel
                         )
@@ -170,7 +183,7 @@ fun VaultListScreen(
                     val isSelected = folder.equals(selectedFolderFilter, ignoreCase = true)
                     FilterChip(
                         selected = isSelected,
-                        onClick = { setFolder(folder) },
+                        onClick = { chooseFolder(folder) },
                         label = { Text(folder) },
                         leadingIcon = {
                             Icon(
@@ -188,7 +201,6 @@ fun VaultListScreen(
                 }
             }
 
-            // Action bar for the currently selected folder (Rename / Delete)
             if (selectedFolderFilter != "Tutte") {
                 val countInFolder = entries.count {
                     it.category.trim().equals(selectedFolderFilter.trim(), ignoreCase = true)
@@ -207,7 +219,7 @@ fun VaultListScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "Cartella '$selectedFolderFilter' ($countInFolder elementi)",
+                            text = "Cartella '$selectedFolderFilter' ($countInFolder)",
                             style = MaterialTheme.typography.bodySmall,
                             color = IronColors.Ivory,
                             modifier = Modifier.weight(1f),
@@ -270,7 +282,7 @@ fun VaultListScreen(
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                     contentPadding = PaddingValues(bottom = 84.dp)
                 ) {
-                    items(filtered, key = { it.id }) { item ->
+                    items(filtered) { item ->
                         IronCard(
                             modifier = Modifier.fillMaxWidth(),
                             onClick = { onSelectEntry(item) }
@@ -283,9 +295,9 @@ fun VaultListScreen(
                             ) {
                                 Icon(
                                     imageVector = when (item.entryType()) {
-                                        com.ironkey.app.data.EntryType.CARD -> Icons.Rounded.CreditCard
-                                        com.ironkey.app.data.EntryType.NOTE -> Icons.Rounded.Description
-                                        com.ironkey.app.data.EntryType.IDENTITY -> Icons.Rounded.Badge
+                                        EntryType.CARD -> Icons.Rounded.CreditCard
+                                        EntryType.NOTE -> Icons.Rounded.Description
+                                        EntryType.IDENTITY -> Icons.Rounded.Badge
                                         else -> Icons.Rounded.Key
                                     },
                                     contentDescription = null,
@@ -384,7 +396,7 @@ fun VaultListScreen(
                         }
                         showNewFolderDialog = false
                         onCreateFolder(trimmed)
-                        setFolder(trimmed)
+                        chooseFolder(trimmed)
                         onShowMessage("Cartella '$trimmed' creata")
                     }
                 ) {
@@ -431,7 +443,7 @@ fun VaultListScreen(
                         folderToRename = null
                         if (!cleaned.equals(targetRename, ignoreCase = true)) {
                             onRenameFolder(targetRename, cleaned)
-                            setFolder(cleaned)
+                            chooseFolder(cleaned)
                             onShowMessage("Cartella rinominata in '$cleaned'")
                         }
                     }
@@ -468,7 +480,7 @@ fun VaultListScreen(
                     onClick = {
                         folderToDelete = null
                         onDeleteFolder(targetDelete)
-                        setFolder("Tutte")
+                        chooseFolder("Tutte")
                         onShowMessage("Cartella '$targetDelete' eliminata")
                     }
                 ) {
