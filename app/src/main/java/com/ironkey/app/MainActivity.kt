@@ -154,28 +154,39 @@ private fun IronKeyRoot(activity: FragmentActivity, app: IronKeyApp, isDarkTheme
     var activeBackupImportPw by remember { mutableStateOf<String?>(null) }
 
     fun handleBackupImportUri(uri: Uri?) {
+        if (uri == null) return
         val consumed = session.consumeSafPassword()
         val pwStr = consumed?.concatToString()?.takeIf { it.isNotEmpty() } ?: activeBackupImportPw
         CryptoEngine.wipe(consumed)
-        if (uri == null) {
-            return
-        }
-        if (pwStr.isNullOrBlank()) {
-            showDialog(
-                "Password Mancante",
-                "Inserisci la password del file di backup prima di selezionare il file."
-            )
-            return
-        }
-        val pw = pwStr.toCharArray()
-        busyMessage = "Decifratura backup IronKey..."
+
+        busyMessage = "Lettura e decifratura backup..."
         activeBusyJob = scope.launch {
             try {
-                val res = withTimeout(30_000L) {
+                val bytes = withTimeout(30_000L) {
                     withContext(Dispatchers.IO) {
-                        BackupManager.importFromUri(activity, uri, pw)
+                        BackupManager.readBytesFromUri(activity, uri)
                     }
                 }
+                val candidatePw = pwStr?.takeIf { it.isNotBlank() }
+                    ?: withContext(Dispatchers.Default) { session.getUnlockedMasterPassword() }
+
+                if (candidatePw.isBlank()) {
+                    busyMessage = null
+                    incomingBackupPassword = ""
+                    showIncomingBackupPw = true
+                    pendingIncomingBackupBytes = bytes
+                    return@launch
+                }
+
+                val pwChars = candidatePw.toCharArray()
+                val res = try {
+                    withContext(Dispatchers.IO) {
+                        BackupManager.importFromBytes(bytes, pwChars)
+                    }
+                } finally {
+                    CryptoEngine.wipe(pwChars)
+                }
+
                 res.onSuccess { imported ->
                     activeBackupImportPw = null
                     withContext(Dispatchers.IO) {
@@ -190,22 +201,25 @@ private fun IronKeyRoot(activity: FragmentActivity, app: IronKeyApp, isDarkTheme
                     )
                 }.onFailure { err ->
                     busyMessage = null
+                    incomingBackupPassword = candidatePw
+                    showIncomingBackupPw = true
+                    pendingIncomingBackupBytes = bytes
                     showDialog(
-                        "Errore Importazione Backup",
-                        err.message ?: "Password errata o file non valido."
+                        "Verifica Password Backup",
+                        (err.message ?: "Password errata o file non valido.") +
+                            "\n\nPuoi confermare o correggere la password nella finestra che segue."
                     )
                 }
             } catch (_: TimeoutCancellationException) {
                 busyMessage = null
                 showDialog(
                     "Timeout Lettura File",
-                    "Il file non ha risposto entro 30 secondi. Scaricalo nella cartella Download del telefono e riprova."
+                    "Il file non ha risposto entro 30 secondi. Scaricalo nella cartella Download e riprova."
                 )
             } catch (t: Throwable) {
                 busyMessage = null
-                showDialog("Errore Importazione", t.message ?: "Errore imprevisto")
+                showDialog("Errore Importazione", t.message ?: "Errore imprevisto durante la lettura del file")
             } finally {
-                CryptoEngine.wipe(pw)
                 activeBusyJob = null
             }
         }
@@ -922,6 +936,7 @@ private fun IronKeyRoot(activity: FragmentActivity, app: IronKeyApp, isDarkTheme
                             onDismiss = {
                                 if (activePicker == PickerFilterMode.BACKUP) {
                                     CryptoEngine.wipe(session.consumeSafPassword())
+                                    activeBackupImportPw = null
                                 }
                                 builtInPickerMode = null
                             }
