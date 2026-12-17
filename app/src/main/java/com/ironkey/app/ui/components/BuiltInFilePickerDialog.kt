@@ -40,7 +40,7 @@ import java.util.Locale
 enum class PickerFilterMode(val title: String, val extensions: Set<String>) {
     BACKUP(
         "Importa Backup IronKey",
-        setOf("ironkey", "html", "htm", "json")
+        setOf("ironkey")
     ),
     SPREADSHEET(
         "Importa File Excel / CSV / Preferiti",
@@ -60,8 +60,8 @@ data class PickableFileItem(
 @Composable
 fun BuiltInFilePickerDialog(
     mode: PickerFilterMode,
-    onLaunchGoogleDrivePicker: () -> Boolean,
-    onLaunchSystemPicker: () -> Boolean,
+    onLaunchGoogleDrivePicker: (Boolean) -> Boolean,
+    onLaunchSystemPicker: (Boolean) -> Boolean,
     onBeforeOpenExternalApp: () -> Unit,
     onFileSelected: (Uri) -> Unit,
     onDismiss: () -> Unit
@@ -149,7 +149,7 @@ fun BuiltInFilePickerDialog(
             Column {
                 Text(mode.title, style = MaterialTheme.typography.titleMedium)
                 Text(
-                    text = "Tocca un file qui sotto oppure scegli da Google Drive",
+                    text = if (mode == PickerFilterMode.BACKUP) "Mostra solo file .ironkey (o tocca Tutti i file)" else "Tocca un file qui sotto oppure scegli da Google Drive",
                     style = MaterialTheme.typography.bodySmall,
                     color = IronColors.CyanAccent
                 )
@@ -170,7 +170,7 @@ fun BuiltInFilePickerDialog(
                         accentColor = IronColors.CyanAccent,
                         onClick = {
                             localFallbackNotice = null
-                            val launched = onLaunchGoogleDrivePicker()
+                            val launched = onLaunchGoogleDrivePicker(showAllFiles)
                             if (!launched) {
                                 showDriveFallbackCard = true
                             }
@@ -184,7 +184,7 @@ fun BuiltInFilePickerDialog(
                         accentColor = IronColors.CyanAccent,
                         onClick = {
                             showDriveFallbackCard = false
-                            val launched = onLaunchSystemPicker()
+                            val launched = onLaunchSystemPicker(showAllFiles)
                             if (!launched) {
                                 // Smoothly stay inside IronKey's built-in phone folder browser!
                                 currentDir = rootStorage
@@ -224,7 +224,7 @@ fun BuiltInFilePickerDialog(
                                 "Su questo telefono il selettore cloud di Android (app 'File') è disattivato.\n\n" +
                                     "Per importare da Drive in 2 secondi:\n" +
                                     "1. Apri Google Drive qui sotto\n" +
-                                    "2. Tocca i 3 puntini (⋮) accanto al file .ironkey o .html (NON toccare il nome del file!)\n" +
+                                    "2. Tocca i 3 puntini (⋮) accanto al file .ironkey (NON aprire anteprime web!)\n" +
                                     "3. Tocca 'Invia una copia' -> IronKey",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = IronColors.Ivory
@@ -349,7 +349,7 @@ fun BuiltInFilePickerDialog(
                         contentPadding = PaddingValues(0.dp)
                     ) {
                         Text(
-                            if (showAllFiles) "Solo backup" else "Tutti i file",
+                            if (showAllFiles) (if (mode == PickerFilterMode.BACKUP) "Solo .ironkey" else "Solo compatibili") else "Tutti i file",
                             color = IronColors.Steel
                         )
                     }

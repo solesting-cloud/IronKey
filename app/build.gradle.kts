@@ -12,8 +12,8 @@ android {
         applicationId = "com.ironkey.app"
         minSdk = 29
         targetSdk = 34
-        versionCode = 28
-        versionName = "3.1.2"
+        versionCode = 29
+        versionName = "3.1.3"
 
         vectorDrawables {
             useSupportLibrary = true
