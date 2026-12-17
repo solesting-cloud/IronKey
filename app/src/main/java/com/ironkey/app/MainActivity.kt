@@ -288,52 +288,81 @@ private fun IronKeyRoot(activity: FragmentActivity, app: IronKeyApp, isDarkTheme
         }
     }
 
-    fun launchExternalPicker(mode: PickerFilterMode, preferGoogleDrive: Boolean) {
+    fun launchExternalPicker(mode: PickerFilterMode, preferGoogleDrive: Boolean): Boolean {
         session.suppressNextAutoLockOnce()
         pendingExternalPickerMode = mode
 
-        val drivePickerIntent = Intent(Intent.ACTION_GET_CONTENT).apply {
-            type = "*/*"
-            addCategory(Intent.CATEGORY_OPENABLE)
+        // Google Drive & Cloud pickers (both WITH and WITHOUT CATEGORY_OPENABLE)
+        val drivePick = Intent(Intent.ACTION_PICK).apply {
             setPackage("com.google.android.apps.docs")
         }
-        val googleDocsUiIntent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+        val driveGetContentPlain = Intent(Intent.ACTION_GET_CONTENT).apply {
+            type = "*/*"
+            setPackage("com.google.android.apps.docs")
+        }
+        val googleDocsUi = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
             type = "*/*"
             addCategory(Intent.CATEGORY_OPENABLE)
             putExtra(Intent.EXTRA_LOCAL_ONLY, false)
             setPackage("com.google.android.documentsui")
         }
-        val aospDocsUiIntent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+        val aospDocsUi = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
             type = "*/*"
             addCategory(Intent.CATEGORY_OPENABLE)
             putExtra(Intent.EXTRA_LOCAL_ONLY, false)
             setPackage("com.android.documentsui")
         }
-        val genericOpenDocIntent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+        val genericOpenDoc = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
             type = "*/*"
             addCategory(Intent.CATEGORY_OPENABLE)
             putExtra(Intent.EXTRA_LOCAL_ONLY, false)
         }
-        val genericGetContentIntent = Intent(Intent.ACTION_GET_CONTENT).apply {
+        val genericGetContentOpenable = Intent(Intent.ACTION_GET_CONTENT).apply {
             type = "*/*"
             addCategory(Intent.CATEGORY_OPENABLE)
+        }
+        // Crucial: NO CATEGORY_OPENABLE so Xiaomi, Samsung, Files by Google, Oppo, Huawei pickers match!
+        val genericGetContentAny = Intent(Intent.ACTION_GET_CONTENT).apply {
+            type = "*/*"
+        }
+        val filesByGoogle = Intent(Intent.ACTION_GET_CONTENT).apply {
+            type = "*/*"
+            setPackage("com.google.android.apps.nbu.files")
+        }
+        val xiaomiFiles = Intent(Intent.ACTION_GET_CONTENT).apply {
+            type = "*/*"
+            setPackage("com.mi.android.globalFileexplorer")
+        }
+        val miuiFiles = Intent(Intent.ACTION_GET_CONTENT).apply {
+            type = "*/*"
+            setPackage("com.android.fileexplorer")
+        }
+        val samsungFiles = Intent("com.sec.android.app.myfiles.PICK_DATA").apply {
+            putExtra("CONTENT_TYPE", "*/*")
+            setPackage("com.sec.android.app.myfiles")
         }
 
         val candidates = if (preferGoogleDrive) {
             listOf(
-                drivePickerIntent,
-                googleDocsUiIntent,
-                aospDocsUiIntent,
-                genericOpenDocIntent,
-                genericGetContentIntent
+                drivePick,
+                driveGetContentPlain,
+                googleDocsUi,
+                aospDocsUi,
+                genericOpenDoc,
+                genericGetContentOpenable,
+                genericGetContentAny
             )
         } else {
             listOf(
-                googleDocsUiIntent,
-                aospDocsUiIntent,
-                genericOpenDocIntent,
-                genericGetContentIntent,
-                drivePickerIntent
+                googleDocsUi,
+                aospDocsUi,
+                genericOpenDoc,
+                filesByGoogle,
+                xiaomiFiles,
+                miuiFiles,
+                samsungFiles,
+                genericGetContentOpenable,
+                genericGetContentAny
             )
         }
 
@@ -341,14 +370,11 @@ private fun IronKeyRoot(activity: FragmentActivity, app: IronKeyApp, isDarkTheme
             val ok = runCatching {
                 externalFilePickerLauncher.launch(intent)
             }.isSuccess
-            if (ok) return
+            if (ok) return true
         }
 
         pendingExternalPickerMode = null
-        showDialog(
-            "Selettore Esterno Non Disponibile",
-            "Il tuo telefono blocca il selettore file esterno.\n\nPer importare da Google Drive: apri Drive, tocca i 3 puntini (⋮) accanto al file .ironkey o .html (NON toccare il file per aprirlo in anteprima!) e scegli 'Invia una copia' -> IronKey."
-        )
+        return false
     }
 
     val incomingUri by session.incomingImportUri.collectAsState()
@@ -1025,6 +1051,9 @@ private fun IronKeyRoot(activity: FragmentActivity, app: IronKeyApp, isDarkTheme
                             },
                             onLaunchSystemPicker = {
                                 launchExternalPicker(activePicker, preferGoogleDrive = false)
+                            },
+                            onBeforeOpenExternalApp = {
+                                session.suppressNextAutoLockOnce()
                             },
                             onFileSelected = { selectedUri ->
                                 builtInPickerMode = null

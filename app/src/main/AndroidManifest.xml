@@ -18,6 +18,13 @@
         <package android:name="com.google.android.documentsui" />
         <package android:name="com.android.documentsui" />
         <package android:name="com.google.android.apps.nbu.files" />
+        <package android:name="com.mi.android.globalFileexplorer" />
+        <package android:name="com.android.fileexplorer" />
+        <package android:name="com.sec.android.app.myfiles" />
+        <package android:name="com.coloros.filemanager" />
+        <package android:name="com.oplus.filemanager" />
+        <package android:name="com.huawei.hidisk" />
+        <package android:name="com.oneplus.filemanager" />
         <intent>
             <action android:name="android.intent.action.OPEN_DOCUMENT" />
             <category android:name="android.intent.category.OPENABLE" />
@@ -27,6 +34,17 @@
             <action android:name="android.intent.action.GET_CONTENT" />
             <category android:name="android.intent.category.OPENABLE" />
             <data android:mimeType="*/*" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.GET_CONTENT" />
+            <data android:mimeType="*/*" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.PICK" />
+            <data android:mimeType="*/*" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.PICK" />
         </intent>
         <intent>
             <action android:name="android.intent.action.CREATE_DOCUMENT" />
