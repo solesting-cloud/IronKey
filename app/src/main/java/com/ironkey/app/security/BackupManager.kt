@@ -842,8 +842,10 @@ async function downloadUpdatedVaultHtml() {
     }
 
     fun isIronKeyBackupBytes(bytes: ByteArray): Boolean {
-        val sample = bytes.take(4096).toByteArray().toString(Charsets.UTF_8)
-        return sample.contains("ironkey-vault") || sample.contains("id=\"ironkey-data\"")
+        val sample = bytes.take(8192).toByteArray().toString(Charsets.UTF_8)
+        return sample.contains("ironkey-vault", ignoreCase = true) ||
+            sample.contains("ironkey-data", ignoreCase = true) ||
+            (sample.contains("\"ciphertext\"") && sample.contains("\"salt\"") && sample.contains("\"iv\""))
     }
 
     fun readBytesFromUri(context: Context, uri: Uri): ByteArray = readAllBytesFromUri(context, uri)
