@@ -186,16 +186,16 @@ fun SettingsScreen(
             }
         }
 
-        // 1. GOOGLE DRIVE & PC SELF-OPENING VAULT FILE
+        // 1. BACKUP ARCHIVIO: DUE PULSANTI 3D ("IMPORTA" E "ESPORTA") CON NAVIGAZIONE CARTELLE TELEFONO / GOOGLE DRIVE
         IronCard(modifier = Modifier.fillMaxWidth(), borderColor = IronColors.CyanAccent) {
-            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Rounded.CloudSync, contentDescription = null, tint = IronColors.CyanAccent)
                     Spacer(Modifier.width(8.dp))
-                    Text("Google Drive & File PC Auto-Apribile", style = MaterialTheme.typography.titleMedium)
+                    Text("Backup Archivio (Telefono & Google Drive)", style = MaterialTheme.typography.titleMedium)
                 }
                 Text(
-                    "Genera un unico file cifrato (ironkey_vault.html) consultabile e modificabile anche offline su PC. Puoi esportare tutto il vault oppure una singola cartella.",
+                    "Esporta o importa il file cifrato ironkey_vault.html navigando tra le cartelle del telefono o di Google Drive.",
                     style = MaterialTheme.typography.bodySmall
                 )
 
@@ -203,37 +203,39 @@ fun SettingsScreen(
                 if (lastSync > 0L) {
                     val fmt = remember { SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.ITALY) }
                     Text(
-                        "Ultimo export: " + fmt.format(Date(lastSync)),
+                        "Ultimo backup: " + fmt.format(Date(lastSync)),
                         style = MaterialTheme.typography.labelMedium,
                         color = IronColors.Emerald
                     )
                 }
 
-                Button(
-                    onClick = { openExportDialog("DRIVE") },
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(10.dp)
-                ) {
-                    Icon(Icons.Rounded.CloudUpload, contentDescription = null)
-                    Spacer(Modifier.width(8.dp))
-                    Text("Salva su Google Drive (ironkey_vault.html)", fontWeight = FontWeight.Bold)
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Iron3DButton(
+                        text = "Importa",
+                        icon = Icons.Rounded.FolderOpen,
+                        isPrimary = false,
+                        accentColor = IronColors.CyanAccent,
+                        onClick = { openImportIronKeyDialog() },
+                        modifier = Modifier.weight(1f)
+                    )
+                    Iron3DButton(
+                        text = "Esporta",
+                        icon = Icons.Rounded.DriveFolderUpload,
+                        isPrimary = true,
+                        accentColor = IronColors.CyanAccent,
+                        onClick = { openExportDialog("PICKER_EXPORT") },
+                        modifier = Modifier.weight(1f)
+                    )
                 }
 
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(
-                        onClick = { openExportDialog("LOCAL") },
-                        modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(10.dp)
-                    ) {
-                        Text("Salva su Telefono")
-                    }
-                    OutlinedButton(
-                        onClick = { openImportIronKeyDialog() },
-                        modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(10.dp)
-                    ) {
-                        Text("Importa Backup")
-                    }
+                OutlinedButton(
+                    onClick = { openExportDialog("DRIVE") },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Icon(Icons.Rounded.CloudUpload, contentDescription = null, tint = IronColors.CyanAccent)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Invia Copia Diretta a Google Drive", color = IronColors.CyanAccent)
                 }
             }
         }
@@ -519,7 +521,7 @@ fun SettingsScreen(
                         dialogPassword = ""
                         when (mode) {
                             "DRIVE" -> onShareToGoogleDrive(chars, folderFilter)
-                            "LOCAL" -> onExportLocalFile(chars, folderFilter)
+                            "PICKER_EXPORT", "LOCAL" -> onExportLocalFile(chars, folderFilter)
                             "IMPORT" -> onImportIronKeyFile(chars)
                         }
                     }

@@ -100,37 +100,25 @@ fun BuiltInFilePickerDialog(
 
     fun launchGoogleDriveOrExternalApp() {
         onBeforeExternalPicker()
-
-        val candidates = listOf(
-            // 1. Direct system DocumentsUI (includes Google Drive provider when enabled)
-            Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
-                type = "*/*"
-                addCategory(Intent.CATEGORY_OPENABLE)
-            },
-            // 2. Standard GET_CONTENT without chooser wrapper
-            Intent(Intent.ACTION_GET_CONTENT).apply {
-                type = "*/*"
-                addCategory(Intent.CATEGORY_OPENABLE)
-            },
-            // 3. Direct Google Drive picker intent
-            Intent(Intent.ACTION_GET_CONTENT).apply {
-                type = "*/*"
-                setPackage("com.google.android.apps.docs")
-            },
-            Intent(Intent.ACTION_PICK).apply {
-                setPackage("com.google.android.apps.docs")
-            }
-        )
-
-        for (intent in candidates) {
-            val ok = runCatching {
-                externalPickerLauncher.launch(intent)
-            }.isSuccess
-            if (ok) return
+        val openDocIntent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            type = "*/*"
+            addCategory(Intent.CATEGORY_OPENABLE)
+            putExtra(Intent.EXTRA_LOCAL_ONLY, false)
         }
+        val launchedOpenDoc = runCatching {
+            externalPickerLauncher.launch(openDocIntent)
+        }.isSuccess
+        if (launchedOpenDoc) return
 
-        // System cloud picker (DocumentsUI) is disabled on this phone:
-        // show guide to share/open directly from Google Drive app into IronKey!
+        val getContentIntent = Intent(Intent.ACTION_GET_CONTENT).apply {
+            type = "*/*"
+            addCategory(Intent.CATEGORY_OPENABLE)
+        }
+        val launchedGetContent = runCatching {
+            externalPickerLauncher.launch(getContentIntent)
+        }.isSuccess
+        if (launchedGetContent) return
+
         showDriveGuideCard = true
     }
 
