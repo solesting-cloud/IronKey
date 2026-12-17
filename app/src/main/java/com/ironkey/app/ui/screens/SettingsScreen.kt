@@ -44,9 +44,9 @@ fun SettingsScreen(
     session: VaultSessionManager,
     trashEntries: List<VaultEntry>,
     availableFolders: List<String> = emptyList(),
-    onShareToGoogleDrive: (CharArray, String?) -> Unit,
-    onExportLocalFile: (CharArray, String?) -> Unit,
-    onImportIronKeyFile: (CharArray) -> Unit,
+    onShareToGoogleDrive: (CharArray, String?, Boolean) -> Unit,
+    onExportToFolderPicker: (CharArray, String?, Boolean) -> Unit,
+    onStartImportBackup: () -> Unit,
     onImportExcelOrCsv: () -> Unit,
     onRestoreTrash: (String) -> Unit,
     onEmptyTrash: () -> Unit,
@@ -59,6 +59,7 @@ fun SettingsScreen(
     var dialogPassword by remember { mutableStateOf("") }
     var showDialogPassword by remember { mutableStateOf(true) }
     var selectedExportFolder by remember { mutableStateOf<String?>(null) }
+    var exportAsHtml by remember { mutableStateOf(false) }
     var cachedDefaultMasterPw by remember { mutableStateOf("") }
     var showChangeMasterDialog by remember { mutableStateOf(false) }
     var showSetPinDialog by remember { mutableStateOf(false) }
@@ -80,19 +81,6 @@ fun SettingsScreen(
             showDialogPassword = true
             selectedExportFolder = null
             passwordDialogMode = mode
-        }
-    }
-
-    fun openImportIronKeyDialog() {
-        scope.launch {
-            val defaultPw = withContext(Dispatchers.Default) {
-                session.getUnlockedMasterPassword()
-            }
-            cachedDefaultMasterPw = defaultPw
-            dialogPassword = defaultPw
-            showDialogPassword = false
-            selectedExportFolder = null
-            passwordDialogMode = "IMPORT"
         }
     }
 
@@ -186,7 +174,7 @@ fun SettingsScreen(
             }
         }
 
-        // 1. BACKUP ARCHIVIO: DUE PULSANTI 3D ("IMPORTA" E "ESPORTA") CON NAVIGAZIONE CARTELLE TELEFONO / GOOGLE DRIVE
+        // 1. BACKUP ARCHIVIO: DUE PULSANTI 3D ("IMPORTA" E "ESPORTA")
         IronCard(modifier = Modifier.fillMaxWidth(), borderColor = IronColors.CyanAccent) {
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -195,7 +183,7 @@ fun SettingsScreen(
                     Text("Backup Archivio (Telefono & Google Drive)", style = MaterialTheme.typography.titleMedium)
                 }
                 Text(
-                    "Esporta o importa il file cifrato ironkey_vault.html navigando tra le cartelle del telefono o di Google Drive.",
+                    "Importa subito un file .ironkey o .html navigando su Google Drive o sul telefono, oppure esporta il tuo archivio cifrato scegliendo la cartella di destinazione.",
                     style = MaterialTheme.typography.bodySmall
                 )
 
@@ -215,7 +203,7 @@ fun SettingsScreen(
                         icon = Icons.Rounded.FolderOpen,
                         isPrimary = false,
                         accentColor = IronColors.CyanAccent,
-                        onClick = { openImportIronKeyDialog() },
+                        onClick = onStartImportBackup,
                         modifier = Modifier.weight(1f)
                     )
                     Iron3DButton(
@@ -223,19 +211,12 @@ fun SettingsScreen(
                         icon = Icons.Rounded.DriveFolderUpload,
                         isPrimary = true,
                         accentColor = IronColors.CyanAccent,
-                        onClick = { openExportDialog("PICKER_EXPORT") },
+                        onClick = {
+                            exportAsHtml = false
+                            openExportDialog("EXPORT_CHOICE")
+                        },
                         modifier = Modifier.weight(1f)
                     )
-                }
-
-                OutlinedButton(
-                    onClick = { openExportDialog("DRIVE") },
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp)
-                ) {
-                    Icon(Icons.Rounded.CloudUpload, contentDescription = null, tint = IronColors.CyanAccent)
-                    Spacer(Modifier.width(8.dp))
-                    Text("Invia Copia Diretta a Google Drive", color = IronColors.CyanAccent)
                 }
             }
         }
@@ -370,7 +351,7 @@ fun SettingsScreen(
                 ) {
                     Column(Modifier.weight(1f)) {
                         Text("Backup Automatico Locale", style = MaterialTheme.typography.bodyMedium)
-                        Text("Aggiorna Download/ironkey_autobackup.html a ogni modifica", style = MaterialTheme.typography.bodySmall)
+                        Text("Aggiorna Download/ironkey_autobackup.ironkey a ogni modifica", style = MaterialTheme.typography.bodySmall)
                     }
                     Switch(
                         checked = config?.autoBackupEnabled == true,
@@ -381,7 +362,7 @@ fun SettingsScreen(
                                     withContext(Dispatchers.IO) {
                                         runCatching { session.triggerSilentAutoBackupIfEnabled() }
                                     }
-                                    onShowMessage("Backup automatico attivo in Download/ironkey_autobackup.html")
+                                    onShowMessage("Backup automatico attivo in Download/ironkey_autobackup.ironkey")
                                 } else {
                                     onShowMessage("Backup automatico disattivato")
                                 }
@@ -438,22 +419,41 @@ fun SettingsScreen(
     }
 
     if (passwordDialogMode != null) {
-        val isImport = passwordDialogMode == "IMPORT"
         AlertDialog(
             onDismissRequest = {
                 passwordDialogMode = null
                 dialogPassword = ""
             },
-            title = {
-                Text(
-                    if (isImport) "Password del Backup IronKey"
-                    else "Esporta File Cifrato PC"
-                )
-            },
+            title = { Text("Esporta Backup Cifrato") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    if (!isImport && availableFolders.isNotEmpty()) {
-                        Text("Cosa vuoi esportare:", style = MaterialTheme.typography.labelMedium, color = IronColors.CyanAccent)
+                    Text("Formato del file:", style = MaterialTheme.typography.labelMedium, color = IronColors.CyanAccent)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = !exportAsHtml,
+                            onClick = { exportAsHtml = false },
+                            label = { Text(".ironkey (Drive/App)") },
+                            modifier = Modifier.weight(1f)
+                        )
+                        FilterChip(
+                            selected = exportAsHtml,
+                            onClick = { exportAsHtml = true },
+                            label = { Text(".html (Solo PC)") },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    Text(
+                        if (!exportAsHtml) {
+                            "Consigliato per Google Drive: file cifrato .ironkey che si importa con un tocco senza mai aprire anteprime web."
+                        } else {
+                            "File auto-apribile per PC (Chrome / Edge offline). Su Google Drive non va aperto in anteprima ma importato da IronKey."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = IronColors.Steel
+                    )
+
+                    if (availableFolders.isNotEmpty()) {
+                        Text("Cosa esportare:", style = MaterialTheme.typography.labelMedium, color = IronColors.CyanAccent)
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -475,18 +475,10 @@ fun SettingsScreen(
                         }
                     }
 
-                    Text(
-                        if (isImport) {
-                            "Inserisci la password usata per cifrare il file (di default è la Master Password di IronKey)."
-                        } else {
-                            "Quando aprirai ironkey_vault.html sul PC ti verrà chiesta questa password:"
-                        },
-                        style = MaterialTheme.typography.bodySmall
-                    )
                     OutlinedTextField(
                         value = dialogPassword,
                         onValueChange = { dialogPassword = it },
-                        label = { Text("Password file") },
+                        label = { Text("Password cifratura backup") },
                         singleLine = true,
                         textStyle = LocalTextStyle.current.copy(fontFamily = FontFamily.Monospace),
                         visualTransformation = if (showDialogPassword) VisualTransformation.None else PasswordVisualTransformation(),
@@ -508,25 +500,45 @@ fun SettingsScreen(
                             Text("Ripristina Master Password di IronKey", color = IronColors.CyanAccent)
                         }
                     }
+
+                    HorizontalDivider(color = IronColors.TitaniumBorder)
+
+                    Iron3DButton(
+                        text = "Scegli Cartella (Telefono / Drive)",
+                        icon = Icons.Rounded.DriveFolderUpload,
+                        isPrimary = true,
+                        accentColor = IronColors.CyanAccent,
+                        onClick = {
+                            if (dialogPassword.isBlank()) return@Iron3DButton
+                            val chars = dialogPassword.toCharArray()
+                            val folderFilter = selectedExportFolder
+                            val asHtml = exportAsHtml
+                            passwordDialogMode = null
+                            dialogPassword = ""
+                            onExportToFolderPicker(chars, folderFilter, asHtml)
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    Iron3DButton(
+                        text = "Invia Copia a Google Drive",
+                        icon = Icons.Rounded.CloudUpload,
+                        isPrimary = false,
+                        accentColor = IronColors.CyanAccent,
+                        onClick = {
+                            if (dialogPassword.isBlank()) return@Iron3DButton
+                            val chars = dialogPassword.toCharArray()
+                            val folderFilter = selectedExportFolder
+                            val asHtml = exportAsHtml
+                            passwordDialogMode = null
+                            dialogPassword = ""
+                            onShareToGoogleDrive(chars, folderFilter, asHtml)
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    )
                 }
             },
-            confirmButton = {
-                TextButton(
-                    enabled = dialogPassword.isNotBlank(),
-                    onClick = {
-                        val mode = passwordDialogMode
-                        val chars = dialogPassword.toCharArray()
-                        val folderFilter = selectedExportFolder
-                        passwordDialogMode = null
-                        dialogPassword = ""
-                        when (mode) {
-                            "DRIVE" -> onShareToGoogleDrive(chars, folderFilter)
-                            "PICKER_EXPORT", "LOCAL" -> onExportLocalFile(chars, folderFilter)
-                            "IMPORT" -> onImportIronKeyFile(chars)
-                        }
-                    }
-                ) { Text("CONFERMA", color = IronColors.CyanAccent, fontWeight = FontWeight.Bold) }
-            },
+            confirmButton = {},
             dismissButton = {
                 TextButton(onClick = {
                     passwordDialogMode = null

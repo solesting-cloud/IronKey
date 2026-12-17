@@ -15,6 +15,8 @@
 
     <queries>
         <package android:name="com.google.android.apps.docs" />
+        <package android:name="com.google.android.documentsui" />
+        <package android:name="com.android.documentsui" />
         <package android:name="com.google.android.apps.nbu.files" />
         <intent>
             <action android:name="android.intent.action.OPEN_DOCUMENT" />

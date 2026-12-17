@@ -39,12 +39,12 @@ import java.util.Locale
 
 enum class PickerFilterMode(val title: String, val extensions: Set<String>) {
     BACKUP(
-        "Seleziona Backup IronKey",
+        "Importa Backup IronKey",
         setOf("ironkey", "html", "htm", "json")
     ),
     SPREADSHEET(
-        "Seleziona File Excel / CSV",
-        setOf("xlsx", "xls", "ods", "csv", "tsv", "txt")
+        "Importa File Excel / CSV / Preferiti",
+        setOf("xlsx", "xls", "ods", "csv", "tsv", "txt", "html", "htm", "zip")
     )
 }
 
@@ -60,7 +60,8 @@ data class PickableFileItem(
 @Composable
 fun BuiltInFilePickerDialog(
     mode: PickerFilterMode,
-    onBeforeExternalPicker: () -> Unit,
+    onLaunchGoogleDrivePicker: () -> Unit,
+    onLaunchSystemPicker: () -> Unit,
     onFileSelected: (Uri) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -76,7 +77,6 @@ fun BuiltInFilePickerDialog(
     var currentDir by remember { mutableStateOf<File?>(defaultDir) }
     var showAllFiles by remember { mutableStateOf(false) }
     var refreshTrigger by remember { mutableIntStateOf(0) }
-    var showDriveGuideCard by remember { mutableStateOf(false) }
 
     var hasAllFilesAccess by remember {
         mutableStateOf(checkStoragePermission(context))
@@ -87,48 +87,6 @@ fun BuiltInFilePickerDialog(
     ) { granted ->
         hasAllFilesAccess = granted || checkStoragePermission(context)
         refreshTrigger++
-    }
-
-    val externalPickerLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.StartActivityForResult()
-    ) { result ->
-        val uri = result.data?.data
-        if (uri != null) {
-            onFileSelected(uri)
-        }
-    }
-
-    fun launchGoogleDriveOrExternalApp() {
-        onBeforeExternalPicker()
-        val openDocIntent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
-            type = "*/*"
-            addCategory(Intent.CATEGORY_OPENABLE)
-            putExtra(Intent.EXTRA_LOCAL_ONLY, false)
-        }
-        val launchedOpenDoc = runCatching {
-            externalPickerLauncher.launch(openDocIntent)
-        }.isSuccess
-        if (launchedOpenDoc) return
-
-        val getContentIntent = Intent(Intent.ACTION_GET_CONTENT).apply {
-            type = "*/*"
-            addCategory(Intent.CATEGORY_OPENABLE)
-        }
-        val launchedGetContent = runCatching {
-            externalPickerLauncher.launch(getContentIntent)
-        }.isSuccess
-        if (launchedGetContent) return
-
-        showDriveGuideCard = true
-    }
-
-    fun openGoogleDriveApp() {
-        onBeforeExternalPicker()
-        val driveIntent = context.packageManager.getLaunchIntentForPackage("com.google.android.apps.docs")
-        if (driveIntent != null) {
-            driveIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            runCatching { context.startActivity(driveIntent) }
-        }
     }
 
     DisposableEffect(lifecycleOwner) {
@@ -162,12 +120,9 @@ fun BuiltInFilePickerDialog(
             Column {
                 Text(mode.title, style = MaterialTheme.typography.titleMedium)
                 Text(
-                    text = currentDir?.absolutePath?.removePrefix("/storage/emulated/0")
-                        ?.ifEmpty { "/Memoria Interna" } ?: "Memoria / Download",
+                    text = "Tocca il file .ironkey o .html per importarlo subito",
                     style = MaterialTheme.typography.bodySmall,
-                    color = IronColors.CyanAccent,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    color = IronColors.CyanAccent
                 )
             }
         },
@@ -175,57 +130,28 @@ fun BuiltInFilePickerDialog(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 260.dp, max = 460.dp),
+                    .heightIn(min = 280.dp, max = 480.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                OutlinedButton(
-                    onClick = { launchGoogleDriveOrExternalApp() },
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(10.dp),
-                    border = BorderStroke(1.dp, IronColors.CyanAccent)
-                ) {
-                    Icon(Icons.Rounded.CloudDownload, contentDescription = null, tint = IronColors.CyanAccent)
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        text = "Sfoglia su Google Drive / Altre App",
-                        color = IronColors.CyanAccent,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
+                Iron3DButton(
+                    text = "Seleziona da Google Drive",
+                    icon = Icons.Rounded.CloudDownload,
+                    isPrimary = true,
+                    accentColor = IronColors.CyanAccent,
+                    onClick = onLaunchGoogleDrivePicker,
+                    modifier = Modifier.fillMaxWidth()
+                )
 
-                if (showDriveGuideCard) {
-                    Surface(
-                        color = IronColors.Slate,
-                        shape = RoundedCornerShape(10.dp),
-                        border = BorderStroke(1.dp, IronColors.CyanAccent),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text(
-                                "Importa direttamente dall'app Google Drive:",
-                                style = MaterialTheme.typography.titleSmall,
-                                color = IronColors.CyanAccent
-                            )
-                            Text(
-                                "Sul tuo telefono il selettore cloud di sistema è disattivato. Apri Google Drive, tocca i 3 puntini (⋮) accanto al file Excel o al backup, scegli 'Invia una copia' (oppure 'Apri con') e seleziona IronKey.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = IronColors.Ivory
-                            )
-                            val hasDriveApp = remember {
-                                context.packageManager.getLaunchIntentForPackage("com.google.android.apps.docs") != null
-                            }
-                            if (hasDriveApp) {
-                                Button(
-                                    onClick = { openGoogleDriveApp() },
-                                    modifier = Modifier.fillMaxWidth(),
-                                    shape = RoundedCornerShape(8.dp)
-                                ) {
-                                    Text("Apri App Google Drive", fontWeight = FontWeight.Bold)
-                                }
-                            }
-                        }
-                    }
-                }
+                Iron3DButton(
+                    text = "Cartelle Telefono / Sistema",
+                    icon = Icons.Rounded.FolderOpen,
+                    isPrimary = false,
+                    accentColor = IronColors.CyanAccent,
+                    onClick = onLaunchSystemPicker,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                HorizontalDivider(color = IronColors.TitaniumBorder)
 
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     FilterChip(
@@ -257,7 +183,7 @@ fun BuiltInFilePickerDialog(
                     ) {
                         Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Text(
-                                "Per leggere file locali copiati dal PC in qualsiasi cartella, attiva 'Accesso a tutti i file':",
+                                "Per vedere anche i file copiati dal PC nelle cartelle locali:",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = IronColors.Ivory
                             )
@@ -296,7 +222,14 @@ fun BuiltInFilePickerDialog(
                             Text("Cartella superiore", color = IronColors.CyanAccent)
                         }
                     } else {
-                        Spacer(Modifier.width(1.dp))
+                        Text(
+                            text = currentDir?.absolutePath?.removePrefix("/storage/emulated/0")
+                                ?.ifEmpty { "/Memoria Interna" } ?: "File Locali",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = IronColors.Steel,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
 
                     TextButton(
@@ -304,7 +237,7 @@ fun BuiltInFilePickerDialog(
                         contentPadding = PaddingValues(0.dp)
                     ) {
                         Text(
-                            if (showAllFiles) "Filtra estensioni" else "Mostra tutti i file",
+                            if (showAllFiles) "Filtra" else "Tutti i file",
                             color = IronColors.Steel
                         )
                     }
@@ -318,7 +251,7 @@ fun BuiltInFilePickerDialog(
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            text = "Nessun file locale trovato qui.\nPuoi anche inviare il file direttamente da Google Drive -> Invia una copia -> IronKey.",
+                            text = "Nessun file locale qui.\nUsa i pulsanti in alto per selezionare da Google Drive o dalle cartelle del telefono.",
                             style = MaterialTheme.typography.bodySmall,
                             color = IronColors.Steel
                         )

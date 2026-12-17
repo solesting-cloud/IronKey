@@ -1,5 +1,6 @@
 package com.ironkey.app
 
+import android.app.Activity
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
@@ -129,7 +130,9 @@ private fun IronKeyRoot(activity: FragmentActivity, app: IronKeyApp, isDarkTheme
     var statusDialogTitle by remember { mutableStateOf<String?>(null) }
     var statusDialogBody by remember { mutableStateOf<String?>(null) }
     var builtInPickerMode by remember { mutableStateOf<PickerFilterMode?>(null) }
+    var pendingExternalPickerMode by remember { mutableStateOf<PickerFilterMode?>(null) }
     var pendingLocalExportFolder by remember { mutableStateOf<String?>(null) }
+    var pendingLocalExportAsHtml by remember { mutableStateOf(false) }
 
     var pendingIncomingBackupBytes by remember { mutableStateOf<ByteArray?>(null) }
     var incomingBackupPassword by remember { mutableStateOf("") }
@@ -151,14 +154,8 @@ private fun IronKeyRoot(activity: FragmentActivity, app: IronKeyApp, isDarkTheme
         return all.filter { it.category.trim().equals(folderFilter.trim(), ignoreCase = true) }
     }
 
-    var activeBackupImportPw by remember { mutableStateOf<String?>(null) }
-
     fun handleBackupImportUri(uri: Uri?) {
         if (uri == null) return
-        val consumed = session.consumeSafPassword()
-        val pwStr = consumed?.concatToString()?.takeIf { it.isNotEmpty() } ?: activeBackupImportPw
-        CryptoEngine.wipe(consumed)
-
         busyMessage = "Lettura e decifratura backup..."
         activeBusyJob = scope.launch {
             try {
@@ -167,49 +164,49 @@ private fun IronKeyRoot(activity: FragmentActivity, app: IronKeyApp, isDarkTheme
                         BackupManager.readBytesFromUri(activity, uri)
                     }
                 }
-                val candidatePw = pwStr?.takeIf { it.isNotBlank() }
-                    ?: withContext(Dispatchers.Default) { session.getUnlockedMasterPassword() }
-
-                if (candidatePw.isBlank()) {
+                if (!BackupManager.isIronKeyBackupBytes(bytes)) {
                     busyMessage = null
-                    incomingBackupPassword = ""
-                    showIncomingBackupPw = true
-                    pendingIncomingBackupBytes = bytes
+                    showDialog(
+                        "File Non Riconosciuto",
+                        "Il file selezionato non sembra un backup IronKey (.ironkey o ironkey_vault.html).\n\nSe vuoi importare un foglio Excel o CSV usa la sezione 'Importa da Excel / CSV / Preferiti'."
+                    )
                     return@launch
                 }
 
-                val pwChars = candidatePw.toCharArray()
-                val res = try {
-                    withContext(Dispatchers.IO) {
-                        BackupManager.importFromBytes(bytes, pwChars)
+                // 1) Try automatic decryption with current unlocked Master Password (instant 1-tap restore!)
+                val defaultMasterPw = withContext(Dispatchers.Default) {
+                    session.getUnlockedMasterPassword()
+                }
+                if (defaultMasterPw.isNotBlank()) {
+                    val pwChars = defaultMasterPw.toCharArray()
+                    val autoRes = try {
+                        withContext(Dispatchers.IO) {
+                            BackupManager.importFromBytes(bytes, pwChars)
+                        }
+                    } finally {
+                        CryptoEngine.wipe(pwChars)
                     }
-                } finally {
-                    CryptoEngine.wipe(pwChars)
+                    if (autoRes.isSuccess) {
+                        val imported = autoRes.getOrThrow()
+                        withContext(Dispatchers.IO) {
+                            val activeDao = session.dao() ?: error("Vault bloccato")
+                            activeDao.upsertAll(imported)
+                            runCatching { session.triggerSilentAutoBackupIfEnabled() }
+                        }
+                        busyMessage = null
+                        showDialog(
+                            "Ripristino Completato",
+                            "Importati ${imported.size} elementi nel tuo vault IronKey."
+                        )
+                        return@launch
+                    }
                 }
 
-                res.onSuccess { imported ->
-                    activeBackupImportPw = null
-                    withContext(Dispatchers.IO) {
-                        val activeDao = session.dao() ?: error("Vault bloccato")
-                        activeDao.upsertAll(imported)
-                        runCatching { session.triggerSilentAutoBackupIfEnabled() }
-                    }
-                    busyMessage = null
-                    showDialog(
-                        "Ripristino Completato",
-                        "Importati ${imported.size} elementi nel tuo vault IronKey."
-                    )
-                }.onFailure { err ->
-                    busyMessage = null
-                    incomingBackupPassword = candidatePw
-                    showIncomingBackupPw = true
-                    pendingIncomingBackupBytes = bytes
-                    showDialog(
-                        "Verifica Password Backup",
-                        (err.message ?: "Password errata o file non valido.") +
-                            "\n\nPuoi confermare o correggere la password nella finestra che segue."
-                    )
-                }
+                // 2) Backup used a different password -> open native Kotlin password dialog (never browser!)
+                busyMessage = null
+                incomingBackupPassword = ""
+                showIncomingBackupPw = true
+                pendingIncomingBackupBytes = bytes
             } catch (_: TimeoutCancellationException) {
                 busyMessage = null
                 showDialog(
@@ -230,7 +227,7 @@ private fun IronKeyRoot(activity: FragmentActivity, app: IronKeyApp, isDarkTheme
         busyMessage = "Lettura foglio Excel / CSV..."
         activeBusyJob = scope.launch {
             try {
-                val res = withTimeout(25_000L) {
+                val res = withTimeout(30_000L) {
                     withContext(Dispatchers.IO) {
                         BackupManager.importSpreadsheetFromUri(activity, uri)
                     }
@@ -257,7 +254,7 @@ private fun IronKeyRoot(activity: FragmentActivity, app: IronKeyApp, isDarkTheme
                 busyMessage = null
                 showDialog(
                     "Lettura File Bloccata (Timeout)",
-                    "Il file selezionato non ha risposto entro 25 secondi.\n\nScaricalo nella cartella Download del telefono e riprova."
+                    "Il file selezionato non ha risposto entro 30 secondi.\n\nScaricalo nella cartella Download del telefono e riprova."
                 )
             } catch (t: Throwable) {
                 busyMessage = null
@@ -271,29 +268,116 @@ private fun IronKeyRoot(activity: FragmentActivity, app: IronKeyApp, isDarkTheme
         }
     }
 
+    // TOP-LEVEL external picker launcher: NEVER disposed when Google Drive / System Picker is open!
+    val externalFilePickerLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        val mode = pendingExternalPickerMode ?: builtInPickerMode ?: PickerFilterMode.BACKUP
+        pendingExternalPickerMode = null
+        if (result.resultCode == Activity.RESULT_OK && result.data != null) {
+            val pickedUri = result.data?.data
+                ?: result.data?.clipData?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.uri
+            if (pickedUri != null) {
+                builtInPickerMode = null
+                if (mode == PickerFilterMode.BACKUP) {
+                    handleBackupImportUri(pickedUri)
+                } else {
+                    handleSpreadsheetImportUri(pickedUri)
+                }
+            }
+        }
+    }
+
+    fun launchExternalPicker(mode: PickerFilterMode, preferGoogleDrive: Boolean) {
+        session.suppressNextAutoLockOnce()
+        pendingExternalPickerMode = mode
+
+        val drivePickerIntent = Intent(Intent.ACTION_GET_CONTENT).apply {
+            type = "*/*"
+            addCategory(Intent.CATEGORY_OPENABLE)
+            setPackage("com.google.android.apps.docs")
+        }
+        val googleDocsUiIntent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            type = "*/*"
+            addCategory(Intent.CATEGORY_OPENABLE)
+            putExtra(Intent.EXTRA_LOCAL_ONLY, false)
+            setPackage("com.google.android.documentsui")
+        }
+        val aospDocsUiIntent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            type = "*/*"
+            addCategory(Intent.CATEGORY_OPENABLE)
+            putExtra(Intent.EXTRA_LOCAL_ONLY, false)
+            setPackage("com.android.documentsui")
+        }
+        val genericOpenDocIntent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            type = "*/*"
+            addCategory(Intent.CATEGORY_OPENABLE)
+            putExtra(Intent.EXTRA_LOCAL_ONLY, false)
+        }
+        val genericGetContentIntent = Intent(Intent.ACTION_GET_CONTENT).apply {
+            type = "*/*"
+            addCategory(Intent.CATEGORY_OPENABLE)
+        }
+
+        val candidates = if (preferGoogleDrive) {
+            listOf(
+                drivePickerIntent,
+                googleDocsUiIntent,
+                aospDocsUiIntent,
+                genericOpenDocIntent,
+                genericGetContentIntent
+            )
+        } else {
+            listOf(
+                googleDocsUiIntent,
+                aospDocsUiIntent,
+                genericOpenDocIntent,
+                genericGetContentIntent,
+                drivePickerIntent
+            )
+        }
+
+        for (intent in candidates) {
+            val ok = runCatching {
+                externalFilePickerLauncher.launch(intent)
+            }.isSuccess
+            if (ok) return
+        }
+
+        pendingExternalPickerMode = null
+        showDialog(
+            "Selettore Esterno Non Disponibile",
+            "Il tuo telefono blocca il selettore file esterno.\n\nPer importare da Google Drive: apri Drive, tocca i 3 puntini (⋮) accanto al file .ironkey o .html (NON toccare il file per aprirlo in anteprima!) e scegli 'Invia una copia' -> IronKey."
+        )
+    }
+
     val incomingUri by session.incomingImportUri.collectAsState()
     LaunchedEffect(vaultState, incomingUri) {
         if (vaultState == VaultState.UNLOCKED && incomingUri != null) {
             val uriToRead = session.consumeIncomingImportUri() ?: return@LaunchedEffect
-            busyMessage = "Lettura file da Google Drive..."
+            busyMessage = "Lettura file ricevuto..."
             activeBusyJob = scope.launch {
                 try {
-                    val bytes = withTimeout(25_000L) {
+                    val bytes = withTimeout(30_000L) {
                         withContext(Dispatchers.IO) {
                             BackupManager.readBytesFromUri(activity, uriToRead)
                         }
                     }
                     if (BackupManager.isIronKeyBackupBytes(bytes)) {
-                        val presetPw = activeBackupImportPw ?: withContext(Dispatchers.Default) {
+                        val defaultPw = withContext(Dispatchers.Default) {
                             session.getUnlockedMasterPassword()
                         }
-                        if (!presetPw.isNullOrBlank()) {
-                            val autoRes = withContext(Dispatchers.IO) {
-                                BackupManager.importFromBytes(bytes, presetPw.toCharArray())
+                        if (defaultPw.isNotBlank()) {
+                            val pwChars = defaultPw.toCharArray()
+                            val autoRes = try {
+                                withContext(Dispatchers.IO) {
+                                    BackupManager.importFromBytes(bytes, pwChars)
+                                }
+                            } finally {
+                                CryptoEngine.wipe(pwChars)
                             }
                             if (autoRes.isSuccess) {
                                 val imported = autoRes.getOrThrow()
-                                activeBackupImportPw = null
                                 withContext(Dispatchers.IO) {
                                     val activeDao = session.dao() ?: error("Vault bloccato")
                                     activeDao.upsertAll(imported)
@@ -302,13 +386,13 @@ private fun IronKeyRoot(activity: FragmentActivity, app: IronKeyApp, isDarkTheme
                                 busyMessage = null
                                 showDialog(
                                     "Ripristino Completato",
-                                    "Importati ${imported.size} elementi dal file .ironkey."
+                                    "Importati ${imported.size} elementi dal backup nel tuo vault."
                                 )
                                 return@launch
                             }
                         }
                         busyMessage = null
-                        incomingBackupPassword = presetPw ?: ""
+                        incomingBackupPassword = ""
                         showIncomingBackupPw = true
                         pendingIncomingBackupBytes = bytes
                     } else {
@@ -323,7 +407,7 @@ private fun IronKeyRoot(activity: FragmentActivity, app: IronKeyApp, isDarkTheme
                             }
                             busyMessage = null
                             showDialog(
-                                "Importazione da Google Drive Completata",
+                                "Importazione Completata",
                                 "Importate ${imported.size} credenziali nel tuo vault."
                             )
                         }.onFailure { err ->
@@ -337,8 +421,8 @@ private fun IronKeyRoot(activity: FragmentActivity, app: IronKeyApp, isDarkTheme
                 } catch (_: TimeoutCancellationException) {
                     busyMessage = null
                     showDialog(
-                        "Timeout Lettura da Drive",
-                        "Google Drive non ha risposto entro 25 secondi."
+                        "Timeout Lettura File",
+                        "Google Drive non ha risposto entro 30 secondi."
                     )
                 } catch (t: Throwable) {
                     busyMessage = null
@@ -353,32 +437,32 @@ private fun IronKeyRoot(activity: FragmentActivity, app: IronKeyApp, isDarkTheme
         }
     }
 
-    val localExportLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.CreateDocument("text/html")
-    ) { uri: Uri? ->
+    fun finishLocalExportToUri(uri: Uri?) {
         val pw = session.consumeSafPassword()
         val folderFilter = pendingLocalExportFolder
+        val asHtml = pendingLocalExportAsHtml
         pendingLocalExportFolder = null
         if (uri != null && pw != null) {
-            busyMessage = "Cifratura e salvataggio file..."
+            busyMessage = "Cifratura e salvataggio backup..."
             activeBusyJob = scope.launch {
                 try {
                     val res = withContext(Dispatchers.IO) {
                         val activeDao = session.dao() ?: error("Vault bloccato")
                         val filtered = filterEntriesByFolder(activeDao.getAllActiveEntries(), folderFilter)
-                        BackupManager.exportToUri(activity, uri, filtered, pw)
+                        BackupManager.exportToUri(activity, uri, filtered, pw, asHtml = asHtml)
                     }
                     busyMessage = null
                     res.onSuccess { count ->
                         session.preferences.updateLastSyncTimestamp()
+                        val extLabel = if (asHtml) "ironkey_vault.html" else "ironkey_backup.ironkey"
                         showDialog(
                             "Esportazione Completata",
-                            "Salvati $count elementi nel file auto-apribile ironkey_vault.html."
+                            "Salvati $count elementi nel file cifrato ($extLabel)."
                         )
                     }.onFailure { err ->
                         showDialog(
-                            "Errore Salvataggio Locale",
-                            err.message ?: "Impossibile scrivere il file."
+                            "Errore Salvataggio",
+                            err.message ?: "Impossibile scrivere nella cartella scelta. Usa 'Invia Copia a Google Drive'."
                         )
                     }
                 } catch (t: Throwable) {
@@ -393,6 +477,14 @@ private fun IronKeyRoot(activity: FragmentActivity, app: IronKeyApp, isDarkTheme
             CryptoEngine.wipe(pw)
         }
     }
+
+    val localExportIronKeyLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/octet-stream")
+    ) { uri: Uri? -> finishLocalExportToUri(uri) }
+
+    val localExportHtmlLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("text/html")
+    ) { uri: Uri? -> finishLocalExportToUri(uri) }
 
     LaunchedEffect(Unit) {
         session.refreshInitialState()
@@ -603,14 +695,14 @@ private fun IronKeyRoot(activity: FragmentActivity, app: IronKeyApp, isDarkTheme
                                     session = session,
                                     trashEntries = trashEntries,
                                     availableFolders = availableFolders,
-                                    onShareToGoogleDrive = { pw, folderFilter ->
-                                        busyMessage = "Creazione ironkey_vault.html..."
+                                    onShareToGoogleDrive = { pw, folderFilter, asHtml ->
+                                        busyMessage = if (asHtml) "Creazione ironkey_vault.html..." else "Creazione ironkey_backup.ironkey..."
                                         activeBusyJob = scope.launch {
                                             try {
                                                 val fileRes = withContext(Dispatchers.IO) {
                                                     val activeDao = session.dao() ?: error("Vault bloccato")
                                                     val filtered = filterEntriesByFolder(activeDao.getAllActiveEntries(), folderFilter)
-                                                    BackupManager.exportToCacheFile(activity, filtered, pw)
+                                                    BackupManager.exportToCacheFile(activity, filtered, pw, asHtml = asHtml)
                                                 }
                                                 busyMessage = null
                                                 fileRes.onSuccess { cacheFile ->
@@ -622,9 +714,9 @@ private fun IronKeyRoot(activity: FragmentActivity, app: IronKeyApp, isDarkTheme
                                                         cacheFile
                                                     )
                                                     val sendIntent = Intent(Intent.ACTION_SEND).apply {
-                                                        type = "text/html"
+                                                        type = if (asHtml) "text/html" else "application/octet-stream"
                                                         putExtra(Intent.EXTRA_STREAM, contentUri)
-                                                        putExtra(Intent.EXTRA_SUBJECT, "ironkey_vault.html")
+                                                        putExtra(Intent.EXTRA_SUBJECT, cacheFile.name)
                                                         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                                                     }
                                                     activity.startActivity(
@@ -648,11 +740,16 @@ private fun IronKeyRoot(activity: FragmentActivity, app: IronKeyApp, isDarkTheme
                                             }
                                         }
                                     },
-                                    onExportLocalFile = { pw, folderFilter ->
+                                    onExportToFolderPicker = { pw, folderFilter, asHtml ->
                                         pendingLocalExportFolder = folderFilter
+                                        pendingLocalExportAsHtml = asHtml
                                         session.prepareSafOperation(pw)
                                         val launched = runCatching {
-                                            localExportLauncher.launch("ironkey_vault.html")
+                                            if (asHtml) {
+                                                localExportHtmlLauncher.launch("ironkey_vault.html")
+                                            } else {
+                                                localExportIronKeyLauncher.launch("ironkey_backup.ironkey")
+                                            }
                                         }.isSuccess
                                         if (!launched) {
                                             val fallbackPw = session.consumeSafPassword()
@@ -664,14 +761,14 @@ private fun IronKeyRoot(activity: FragmentActivity, app: IronKeyApp, isDarkTheme
                                                         val res = withContext(Dispatchers.IO) {
                                                             val activeDao = session.dao() ?: error("Vault bloccato")
                                                             val filtered = filterEntriesByFolder(activeDao.getAllActiveEntries(), folderFilter)
-                                                            BackupManager.exportToDownloads(activity, filtered, fallbackPw)
+                                                            BackupManager.exportToDownloads(activity, filtered, fallbackPw, asHtml = asHtml)
                                                         }
                                                         busyMessage = null
                                                         res.onSuccess { savedPath ->
                                                             session.preferences.updateLastSyncTimestamp()
                                                             showDialog(
                                                                 "Salvato nella cartella Download",
-                                                                "File auto-apribile salvato in:\n\n$savedPath"
+                                                                "Backup salvato in:\n\n$savedPath"
                                                             )
                                                         }.onFailure { err ->
                                                             showDialog(
@@ -687,13 +784,10 @@ private fun IronKeyRoot(activity: FragmentActivity, app: IronKeyApp, isDarkTheme
                                             }
                                         }
                                     },
-                                    onImportIronKeyFile = { pw ->
-                                        activeBackupImportPw = pw.concatToString()
-                                        session.prepareSafOperation(pw)
+                                    onStartImportBackup = {
                                         builtInPickerMode = PickerFilterMode.BACKUP
                                     },
                                     onImportExcelOrCsv = {
-                                        session.suppressNextAutoLockOnce()
                                         builtInPickerMode = PickerFilterMode.SPREADSHEET
                                     },
                                     onRestoreTrash = { id ->
@@ -832,6 +926,7 @@ private fun IronKeyRoot(activity: FragmentActivity, app: IronKeyApp, isDarkTheme
                         }
                     }
 
+                    // Native Kotlin password prompt ONLY if backup used a password different from current Master Password
                     val incomingBytes = pendingIncomingBackupBytes
                     if (incomingBytes != null) {
                         AlertDialog(
@@ -839,17 +934,17 @@ private fun IronKeyRoot(activity: FragmentActivity, app: IronKeyApp, isDarkTheme
                                 pendingIncomingBackupBytes = null
                                 incomingBackupPassword = ""
                             },
-                            title = { Text("Importa Backup da Google Drive") },
+                            title = { Text("Password del Backup IronKey") },
                             text = {
                                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                     Text(
-                                        "Backup IronKey ricevuto! Conferma la password del file per ripristinare le credenziali:",
+                                        "Questo backup usa una password diversa dalla Master Password attuale. Inseriscila per decifrare e importare:",
                                         style = MaterialTheme.typography.bodySmall
                                     )
                                     OutlinedTextField(
                                         value = incomingBackupPassword,
                                         onValueChange = { incomingBackupPassword = it },
-                                        label = { Text("Password file") },
+                                        label = { Text("Password backup") },
                                         singleLine = true,
                                         textStyle = LocalTextStyle.current.copy(fontFamily = FontFamily.Monospace),
                                         visualTransformation = if (showIncomingBackupPw) VisualTransformation.None else PasswordVisualTransformation(),
@@ -888,13 +983,16 @@ private fun IronKeyRoot(activity: FragmentActivity, app: IronKeyApp, isDarkTheme
                                                     busyMessage = null
                                                     showDialog(
                                                         "Ripristino Completato",
-                                                        "Importati ${imported.size} elementi da Google Drive nel tuo vault."
+                                                        "Importati ${imported.size} elementi nel tuo vault IronKey."
                                                     )
                                                 }.onFailure { err ->
                                                     busyMessage = null
+                                                    incomingBackupPassword = ""
+                                                    showIncomingBackupPw = true
+                                                    pendingIncomingBackupBytes = bytesCopy
                                                     showDialog(
                                                         "Password Errata",
-                                                        err.message ?: "Impossibile decifrare il backup."
+                                                        err.message ?: "Impossibile decifrare il backup. Riprova."
                                                     )
                                                 }
                                             } finally {
@@ -922,8 +1020,11 @@ private fun IronKeyRoot(activity: FragmentActivity, app: IronKeyApp, isDarkTheme
                     if (activePicker != null) {
                         BuiltInFilePickerDialog(
                             mode = activePicker,
-                            onBeforeExternalPicker = {
-                                session.suppressNextAutoLockOnce()
+                            onLaunchGoogleDrivePicker = {
+                                launchExternalPicker(activePicker, preferGoogleDrive = true)
+                            },
+                            onLaunchSystemPicker = {
+                                launchExternalPicker(activePicker, preferGoogleDrive = false)
                             },
                             onFileSelected = { selectedUri ->
                                 builtInPickerMode = null
@@ -934,10 +1035,6 @@ private fun IronKeyRoot(activity: FragmentActivity, app: IronKeyApp, isDarkTheme
                                 }
                             },
                             onDismiss = {
-                                if (activePicker == PickerFilterMode.BACKUP) {
-                                    CryptoEngine.wipe(session.consumeSafPassword())
-                                    activeBackupImportPw = null
-                                }
                                 builtInPickerMode = null
                             }
                         )

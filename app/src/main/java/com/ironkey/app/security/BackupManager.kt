@@ -87,6 +87,14 @@ object BackupManager {
         }
     }
 
+    fun buildEncryptedIronKeyBytes(
+        entries: List<VaultEntry>,
+        masterPassword: CharArray
+    ): ByteArray {
+        val containerJson = buildEncryptedContainerJson(entries, masterPassword)
+        return containerJson.toString(2).toByteArray(Charsets.UTF_8)
+    }
+
     fun buildSelfContainedHtmlBytes(
         entries: List<VaultEntry>,
         masterPassword: CharArray
@@ -222,6 +230,12 @@ object BackupManager {
       <button type="button" onclick="decryptVault()">SBLOCCA</button>
     </div>
     <div id="errorBox" class="error"></div>
+    <div id="jsBlockedWarning" style="margin-top:14px;padding:12px;border-radius:10px;background:#3B1D1D;border:1px solid #EF4444;color:#FCA5A5;font-size:13px;line-height:1.45;">
+      <b>Attenzione: stai guardando l'anteprima statica di Google Drive (JavaScript disattivato da Google).</b><br/>
+      In questa anteprima il tasto SBLOCCA non puo funzionare.<br/>
+      &bull; <b>Su Android:</b> tocca i <b>3 puntini (&vellip;)</b> in alto a destra &rarr; <b>Invia una copia</b> &rarr; <b>IronKey</b>, oppure apri <b>IronKey &rarr; Opzioni &rarr; Importa</b>.<br/>
+      &bull; <b>Su PC:</b> scarica il file e aprilo con Chrome o Edge.
+    </div>
   </div>
 
   <div id="vaultPanel" class="hidden">
@@ -315,6 +329,7 @@ object BackupManager {
 
 <script id="ironkey-data" type="application/json">$safeJsonLiteral</script>
 <script>
+try { const w = document.getElementById('jsBlockedWarning'); if (w) w.style.display = 'none'; } catch (_) {}
 const rawContainer = JSON.parse(document.getElementById('ironkey-data').textContent);
 const CUSTOM_MARKER = '\n---IK_CUSTOM_JSON---\n';
 let decryptedEntries = [];
@@ -743,11 +758,17 @@ async function downloadUpdatedVaultHtml() {
     fun exportToCacheFile(
         context: Context,
         entries: List<VaultEntry>,
-        masterPassword: CharArray
+        masterPassword: CharArray,
+        asHtml: Boolean = false
     ): Result<File> = runCatching {
-        val outBytes = buildSelfContainedHtmlBytes(entries, masterPassword)
+        val outBytes = if (asHtml) {
+            buildSelfContainedHtmlBytes(entries, masterPassword)
+        } else {
+            buildEncryptedIronKeyBytes(entries, masterPassword)
+        }
         val exportDir = File(context.cacheDir, "exports").apply { mkdirs() }
-        val outFile = File(exportDir, "ironkey_vault.html")
+        val fileName = if (asHtml) "ironkey_vault.html" else "ironkey_backup.ironkey"
+        val outFile = File(exportDir, fileName)
         FileOutputStream(outFile).use { fos ->
             fos.write(outBytes)
             fos.flush()
@@ -760,8 +781,8 @@ async function downloadUpdatedVaultHtml() {
         entries: List<VaultEntry>,
         masterPassword: CharArray
     ): Result<String> = runCatching {
-        val outBytes = buildSelfContainedHtmlBytes(entries, masterPassword)
-        val fileName = "ironkey_autobackup.html"
+        val outBytes = buildEncryptedIronKeyBytes(entries, masterPassword)
+        val fileName = "ironkey_autobackup.ironkey"
         val resolver = context.contentResolver
 
         runCatching {
@@ -774,7 +795,7 @@ async function downloadUpdatedVaultHtml() {
 
         val values = ContentValues().apply {
             put(MediaStore.MediaColumns.DISPLAY_NAME, fileName)
-            put(MediaStore.MediaColumns.MIME_TYPE, "text/html")
+            put(MediaStore.MediaColumns.MIME_TYPE, "application/octet-stream")
             put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
         }
         val itemUri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
@@ -789,14 +810,21 @@ async function downloadUpdatedVaultHtml() {
     fun exportToDownloads(
         context: Context,
         entries: List<VaultEntry>,
-        masterPassword: CharArray
+        masterPassword: CharArray,
+        asHtml: Boolean = false
     ): Result<String> = runCatching {
-        val outBytes = buildSelfContainedHtmlBytes(entries, masterPassword)
-        val fileName = "ironkey_vault_${System.currentTimeMillis() / 1000L}.html"
+        val outBytes = if (asHtml) {
+            buildSelfContainedHtmlBytes(entries, masterPassword)
+        } else {
+            buildEncryptedIronKeyBytes(entries, masterPassword)
+        }
+        val ts = System.currentTimeMillis() / 1000L
+        val fileName = if (asHtml) "ironkey_vault_$ts.html" else "ironkey_backup_$ts.ironkey"
+        val mime = if (asHtml) "text/html" else "application/octet-stream"
         val resolver = context.contentResolver
         val values = ContentValues().apply {
             put(MediaStore.MediaColumns.DISPLAY_NAME, fileName)
-            put(MediaStore.MediaColumns.MIME_TYPE, "text/html")
+            put(MediaStore.MediaColumns.MIME_TYPE, mime)
             put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
         }
         val itemUri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
@@ -812,29 +840,41 @@ async function downloadUpdatedVaultHtml() {
         context: Context,
         uri: Uri,
         entries: List<VaultEntry>,
-        masterPassword: CharArray
+        masterPassword: CharArray,
+        asHtml: Boolean = false
     ): Result<Int> = runCatching {
-        val outBytes = buildSelfContainedHtmlBytes(entries, masterPassword)
+        val outBytes = if (asHtml) {
+            buildSelfContainedHtmlBytes(entries, masterPassword)
+        } else {
+            buildEncryptedIronKeyBytes(entries, masterPassword)
+        }
 
-        val pfd = runCatching {
-            context.contentResolver.openFileDescriptor(uri, "w")
+        val stream = runCatching {
+            context.contentResolver.openOutputStream(uri, "wt")
         }.getOrNull() ?: runCatching {
-            context.contentResolver.openFileDescriptor(uri, "rw")
+            context.contentResolver.openOutputStream(uri, "w")
+        }.getOrNull() ?: runCatching {
+            context.contentResolver.openOutputStream(uri)
         }.getOrNull()
 
-        if (pfd != null) {
+        if (stream != null) {
+            stream.use { out ->
+                out.write(outBytes)
+                out.flush()
+            }
+        } else {
+            val pfd = runCatching {
+                context.contentResolver.openFileDescriptor(uri, "w")
+            }.getOrNull() ?: runCatching {
+                context.contentResolver.openFileDescriptor(uri, "rw")
+            }.getOrNull()
+                ?: error("Il provider selezionato non consente la scrittura diretta. Usa 'Invia Copia su Google Drive'.")
+
             pfd.use { descriptor ->
                 FileOutputStream(descriptor.fileDescriptor).use { fos ->
                     fos.write(outBytes)
                     fos.flush()
                 }
-            }
-        } else {
-            val stream = context.contentResolver.openOutputStream(uri)
-                ?: error("Il provider selezionato non consente la scrittura diretta. Usa 'Salva su Google Drive'.")
-            stream.use { out ->
-                out.write(outBytes)
-                out.flush()
             }
         }
 
@@ -842,9 +882,13 @@ async function downloadUpdatedVaultHtml() {
     }
 
     fun isIronKeyBackupBytes(bytes: ByteArray): Boolean {
-        val sample = bytes.take(8192).toByteArray().toString(Charsets.UTF_8)
+        if (bytes.isEmpty()) return false
+        // Scan up to 128 KB (HTML header+CSS+body is ~10 KB before <script id="ironkey-data">)
+        val checkLen = bytes.size.coerceAtMost(131_072)
+        val sample = String(bytes, 0, checkLen, Charsets.UTF_8)
         return sample.contains("ironkey-vault", ignoreCase = true) ||
             sample.contains("ironkey-data", ignoreCase = true) ||
+            sample.contains("IRONKEY VAULT", ignoreCase = true) ||
             (sample.contains("\"ciphertext\"") && sample.contains("\"salt\"") && sample.contains("\"iv\""))
     }
 
@@ -863,7 +907,7 @@ async function downloadUpdatedVaultHtml() {
         rawBytes: ByteArray,
         backupPassword: CharArray
     ): Result<List<VaultEntry>> = runCatching {
-        val rawText = rawBytes.toString(Charsets.UTF_8).trim()
+        val rawText = rawBytes.toString(Charsets.UTF_8).removePrefix("\uFEFF").trim()
         val jsonText = if (rawText.contains("ironkey-data", ignoreCase = true) || rawText.startsWith("<")) {
             val idPos = rawText.indexOf("ironkey-data", ignoreCase = true)
             require(idPos >= 0) { "File HTML non valido: dati IronKey non trovati" }
@@ -879,7 +923,7 @@ async function downloadUpdatedVaultHtml() {
 
         val container = JSONObject(jsonText)
         require(container.optString("format") == "ironkey-vault") {
-            "Formato file non valido (atteso file ironkey_vault.html o .ironkey)"
+            "Formato file non valido (atteso file .ironkey o ironkey_vault.html)"
         }
 
         val primaryIter = container.optInt("iterations", CryptoEngine.PBKDF2_ITERATIONS)
