@@ -40,7 +40,7 @@ import java.util.Locale
 enum class PickerFilterMode(val title: String, val extensions: Set<String>) {
     BACKUP(
         "Seleziona Backup IronKey",
-        setOf("html", "htm", "ironkey", "json")
+        setOf("ironkey", "html", "htm", "json")
     ),
     SPREADSHEET(
         "Seleziona File Excel / CSV",

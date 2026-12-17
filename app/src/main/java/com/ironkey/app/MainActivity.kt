@@ -270,11 +270,31 @@ private fun IronKeyRoot(activity: FragmentActivity, app: IronKeyApp, isDarkTheme
                         }
                     }
                     if (BackupManager.isIronKeyBackupBytes(bytes)) {
-                        val defaultPw = withContext(Dispatchers.Default) {
+                        val presetPw = activeBackupImportPw ?: withContext(Dispatchers.Default) {
                             session.getUnlockedMasterPassword()
                         }
+                        if (!presetPw.isNullOrBlank()) {
+                            val autoRes = withContext(Dispatchers.IO) {
+                                BackupManager.importFromBytes(bytes, presetPw.toCharArray())
+                            }
+                            if (autoRes.isSuccess) {
+                                val imported = autoRes.getOrThrow()
+                                activeBackupImportPw = null
+                                withContext(Dispatchers.IO) {
+                                    val activeDao = session.dao() ?: error("Vault bloccato")
+                                    activeDao.upsertAll(imported)
+                                    runCatching { session.triggerSilentAutoBackupIfEnabled() }
+                                }
+                                busyMessage = null
+                                showDialog(
+                                    "Ripristino Completato",
+                                    "Importati ${imported.size} elementi dal file .ironkey."
+                                )
+                                return@launch
+                            }
+                        }
                         busyMessage = null
-                        incomingBackupPassword = defaultPw
+                        incomingBackupPassword = presetPw ?: ""
                         showIncomingBackupPw = true
                         pendingIncomingBackupBytes = bytes
                     } else {
