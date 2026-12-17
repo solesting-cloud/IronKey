@@ -215,9 +215,10 @@ object BackupManager {
       </div>
     </div>
     <div style="display:flex;gap:8px;flex-wrap:wrap;">
-      <button id="addEntryBtn" class="hidden" onclick="openEditorModal(-1)">+ Nuova Voce</button>
-      <button id="exportUpdatedBtn" class="emerald hidden" onclick="downloadUpdatedVaultHtml()">Salva File Aggiornato</button>
-      <button id="lockBtn" class="danger hidden" onclick="lockVault()">Blocca Vault</button>
+      <button type="button" id="addEntryBtn" class="hidden" onclick="openEditorModal(-1)">+ Nuova Voce</button>
+      <button type="button" id="exportIronKeyBtn" class="emerald hidden" onclick="downloadUpdatedIronKeyFile()">Esporta .ironkey (Android/Drive)</button>
+      <button type="button" id="exportUpdatedBtn" class="secondary hidden" onclick="downloadUpdatedVaultHtml()">Salva HTML PC</button>
+      <button type="button" id="lockBtn" class="danger hidden" onclick="lockVault()">Blocca Vault</button>
     </div>
   </header>
 
@@ -410,6 +411,7 @@ async function decryptVault() {
     document.getElementById('vaultPanel').classList.remove('hidden');
     document.getElementById('lockBtn').classList.remove('hidden');
     document.getElementById('addEntryBtn').classList.remove('hidden');
+    document.getElementById('exportIronKeyBtn').classList.remove('hidden');
     document.getElementById('exportUpdatedBtn').classList.remove('hidden');
     updateHeaderCount();
     renderFolderBar();
@@ -432,6 +434,7 @@ function lockVault() {
   document.getElementById('vaultPanel').classList.add('hidden');
   document.getElementById('lockBtn').classList.add('hidden');
   document.getElementById('addEntryBtn').classList.add('hidden');
+  document.getElementById('exportIronKeyBtn').classList.add('hidden');
   document.getElementById('exportUpdatedBtn').classList.add('hidden');
   document.getElementById('unlockPanel').classList.remove('hidden');
   document.getElementById('headerSub').textContent = '100% Offline · Cifratura AES-256-GCM + PBKDF2-SHA256';
@@ -688,7 +691,59 @@ function saveEditorModal() {
   updateHeaderCount();
   renderFolderBar();
   renderEntries();
-  showToast('Voce salvata! Clicca "Salva File Aggiornato" per esportare.');
+  showToast('Voce salvata! Clicca "Esporta .ironkey" per Android/Drive o "Salva HTML PC".');
+}
+
+async function buildEncryptedContainerObject() {
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const iterations = 310000;
+  const baseKey = await crypto.subtle.importKey(
+    'raw', new TextEncoder().encode(activeUnlockPassword), 'PBKDF2', false, ['deriveKey']
+  );
+  const aesKey = await crypto.subtle.deriveKey(
+    { name: 'PBKDF2', salt, iterations, hash: 'SHA-256' },
+    baseKey,
+    { name: 'AES-GCM', length: 256 },
+    false,
+    ['encrypt']
+  );
+  const payloadStr = JSON.stringify({
+    app: 'IronKey',
+    exportedAt: Date.now(),
+    entries: decryptedEntries
+  });
+  const cipherBuf = await crypto.subtle.encrypt(
+    { name: 'AES-GCM', iv },
+    aesKey,
+    new TextEncoder().encode(payloadStr)
+  );
+  return {
+    format: 'ironkey-vault',
+    version: 1,
+    kdf: 'PBKDF2-SHA256',
+    iterations,
+    cipher: 'AES-256-GCM',
+    salt: bytesToB64(salt),
+    iv: bytesToB64(iv),
+    ciphertext: bytesToB64(new Uint8Array(cipherBuf))
+  };
+}
+
+async function downloadUpdatedIronKeyFile() {
+  if (!activeUnlockPassword) return;
+  try {
+    const newContainer = await buildEncryptedContainerObject();
+    const jsonStr = JSON.stringify(newContainer, null, 2);
+    const blob = new Blob([jsonStr], { type: 'application/octet-stream' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'ironkey_backup.ironkey';
+    a.click();
+    showToast('File ironkey_backup.ironkey pronto per Google Drive / Android!');
+  } catch (err) {
+    alert('Errore cifratura .ironkey: ' + err.message);
+  }
 }
 
 async function downloadUpdatedVaultHtml() {
@@ -734,6 +789,7 @@ async function downloadUpdatedVaultHtml() {
     docClone.querySelector('#vaultPanel').classList.add('hidden');
     docClone.querySelector('#lockBtn').classList.add('hidden');
     docClone.querySelector('#addEntryBtn').classList.add('hidden');
+    const ikBtn = docClone.querySelector('#exportIronKeyBtn'); if (ikBtn) ikBtn.classList.add('hidden');
     docClone.querySelector('#exportUpdatedBtn').classList.add('hidden');
     docClone.querySelector('#unlockPanel').classList.remove('hidden');
     docClone.querySelector('#headerSub').textContent = '100% Offline · Cifratura AES-256-GCM + PBKDF2-SHA256';

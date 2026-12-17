@@ -33,6 +33,7 @@ data class VaultSecurityConfig(
     val clipboardClearSeconds: Int = 30,
     val darkTheme: Boolean = true,
     val autoBackupEnabled: Boolean = false,
+    val requirePasswordOnImport: Boolean = false,
     val linkedSyncUri: String? = null,
     val lastSyncTimestamp: Long = 0L,
     val lastMasterAuthTimestamp: Long = 0L
@@ -58,6 +59,7 @@ class VaultPreferences(private val context: Context) {
         val CLIPBOARD_CLEAR_SECONDS = intPreferencesKey("clipboard_clear_seconds")
         val DARK_THEME = booleanPreferencesKey("dark_theme")
         val AUTO_BACKUP_ENABLED = booleanPreferencesKey("auto_backup_enabled")
+        val REQUIRE_PASSWORD_ON_IMPORT = booleanPreferencesKey("require_password_on_import")
         val LINKED_SYNC_URI = stringPreferencesKey("linked_sync_uri")
         val LAST_SYNC_TS = longPreferencesKey("last_sync_ts")
         val LAST_MASTER_AUTH_TS = longPreferencesKey("last_master_auth_ts")
@@ -82,6 +84,7 @@ class VaultPreferences(private val context: Context) {
             clipboardClearSeconds = prefs[Keys.CLIPBOARD_CLEAR_SECONDS] ?: 30,
             darkTheme = prefs[Keys.DARK_THEME] ?: true,
             autoBackupEnabled = prefs[Keys.AUTO_BACKUP_ENABLED] ?: false,
+            requirePasswordOnImport = prefs[Keys.REQUIRE_PASSWORD_ON_IMPORT] ?: false,
             linkedSyncUri = prefs[Keys.LINKED_SYNC_URI],
             lastSyncTimestamp = prefs[Keys.LAST_SYNC_TS] ?: 0L,
             lastMasterAuthTimestamp = prefs[Keys.LAST_MASTER_AUTH_TS] ?: 0L
@@ -162,6 +165,10 @@ class VaultPreferences(private val context: Context) {
 
     suspend fun setAutoBackupEnabled(enabled: Boolean) {
         context.dataStore.edit { it[Keys.AUTO_BACKUP_ENABLED] = enabled }
+    }
+
+    suspend fun setRequirePasswordOnImport(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.REQUIRE_PASSWORD_ON_IMPORT] = enabled }
     }
 
     suspend fun setLinkedSyncUri(uri: String?) {

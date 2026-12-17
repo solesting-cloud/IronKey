@@ -173,9 +173,12 @@ private fun IronKeyRoot(activity: FragmentActivity, app: IronKeyApp, isDarkTheme
                     return@launch
                 }
 
-                // 1) Try automatic decryption with current unlocked Master Password (instant 1-tap restore!)
-                val defaultMasterPw = withContext(Dispatchers.Default) {
-                    session.getUnlockedMasterPassword()
+                val requireManualPw = session.preferences.getConfig().requirePasswordOnImport
+                // 1) Try automatic decryption with current unlocked Master Password unless user requires manual password prompt
+                val defaultMasterPw = if (!requireManualPw) {
+                    withContext(Dispatchers.Default) { session.getUnlockedMasterPassword() }
+                } else {
+                    ""
                 }
                 if (defaultMasterPw.isNotBlank()) {
                     val pwChars = defaultMasterPw.toCharArray()
@@ -390,8 +393,11 @@ private fun IronKeyRoot(activity: FragmentActivity, app: IronKeyApp, isDarkTheme
                         }
                     }
                     if (BackupManager.isIronKeyBackupBytes(bytes)) {
-                        val defaultPw = withContext(Dispatchers.Default) {
-                            session.getUnlockedMasterPassword()
+                        val requireManualPw = session.preferences.getConfig().requirePasswordOnImport
+                        val defaultPw = if (!requireManualPw) {
+                            withContext(Dispatchers.Default) { session.getUnlockedMasterPassword() }
+                        } else {
+                            ""
                         }
                         if (defaultPw.isNotBlank()) {
                             val pwChars = defaultPw.toCharArray()
@@ -964,7 +970,7 @@ private fun IronKeyRoot(activity: FragmentActivity, app: IronKeyApp, isDarkTheme
                             text = {
                                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                     Text(
-                                        "Questo backup usa una password diversa dalla Master Password attuale. Inseriscila per decifrare e importare:",
+                                        "Inserisci la password del backup IronKey per decifrare e importare le credenziali nel vault:",
                                         style = MaterialTheme.typography.bodySmall
                                     )
                                     OutlinedTextField(

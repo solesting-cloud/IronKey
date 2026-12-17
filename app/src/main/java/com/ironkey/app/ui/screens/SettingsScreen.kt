@@ -371,6 +371,29 @@ fun SettingsScreen(
                     )
                 }
 
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Chiedi sempre password all'importazione", style = MaterialTheme.typography.bodyMedium)
+                        Text("Richiede conferma manuale della password anche sul tuo telefono", style = MaterialTheme.typography.bodySmall)
+                    }
+                    Switch(
+                        checked = config?.requirePasswordOnImport == true,
+                        onCheckedChange = { enabled ->
+                            scope.launch {
+                                session.preferences.setRequirePasswordOnImport(enabled)
+                                onShowMessage(
+                                    if (enabled) "Password richiesta a ogni importazione"
+                                    else "Sblocco automatico importazione con Master Password attivo"
+                                )
+                            }
+                        }
+                    )
+                }
+
                 HorizontalDivider(color = IronColors.TitaniumBorder)
 
                 Text("Blocco automatico in background", style = MaterialTheme.typography.bodyMedium)
