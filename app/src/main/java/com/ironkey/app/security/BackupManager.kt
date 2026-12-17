@@ -862,14 +862,15 @@ async function downloadUpdatedVaultHtml() {
         backupPassword: CharArray
     ): Result<List<VaultEntry>> = runCatching {
         val rawText = rawBytes.toString(Charsets.UTF_8).trim()
-        val jsonText = if (rawText.startsWith("<")) {
-            val marker = "<script id=\"ironkey-data\" type=\"application/json\">"
-            val start = rawText.indexOf(marker)
-            require(start >= 0) { "File HTML non valido: dati IronKey non trovati" }
-            val jsonStart = start + marker.length
-            val end = rawText.indexOf("</script>", jsonStart)
-            require(end > jsonStart) { "File HTML IronKey corrotto" }
-            rawText.substring(jsonStart, end).trim()
+        val jsonText = if (rawText.contains("ironkey-data", ignoreCase = true) || rawText.startsWith("<")) {
+            val idPos = rawText.indexOf("ironkey-data", ignoreCase = true)
+            require(idPos >= 0) { "File HTML non valido: dati IronKey non trovati" }
+            val jsonStart = rawText.indexOf('>', idPos)
+            require(jsonStart >= 0) { "Tag script IronKey non valido" }
+            val actualStart = jsonStart + 1
+            val end = rawText.indexOf("</script>", actualStart, ignoreCase = true)
+            require(end > actualStart) { "File HTML IronKey corrotto" }
+            rawText.substring(actualStart, end).trim()
         } else {
             rawText
         }
@@ -879,17 +880,26 @@ async function downloadUpdatedVaultHtml() {
             "Formato file non valido (atteso file ironkey_vault.html o .ironkey)"
         }
 
-        val iterations = container.optInt("iterations", CryptoEngine.PBKDF2_ITERATIONS)
+        val primaryIter = container.optInt("iterations", CryptoEngine.PBKDF2_ITERATIONS)
         val salt = CryptoEngine.fromBase64(container.getString("salt"))
         val iv = CryptoEngine.fromBase64(container.getString("iv"))
         val ciphertext = CryptoEngine.fromBase64(container.getString("ciphertext"))
 
-        val key = CryptoEngine.deriveKeyPbkdf2(backupPassword, salt, iterations)
-        val plaintext = try {
-            CryptoEngine.decryptAesGcm(ciphertext, iv, key)
-        } finally {
-            CryptoEngine.wipe(key)
+        val candidateIters = linkedSetOf(primaryIter, 310_000, 120_000, 100_000, 600_000)
+        var decryptedPlain: ByteArray? = null
+        var lastDecErr: Throwable? = null
+        for (iters in candidateIters) {
+            val k = CryptoEngine.deriveKeyPbkdf2(backupPassword, salt, iters)
+            try {
+                decryptedPlain = CryptoEngine.decryptAesGcm(ciphertext, iv, k)
+                break
+            } catch (ex: Exception) {
+                lastDecErr = ex
+            } finally {
+                CryptoEngine.wipe(k)
+            }
         }
+        val plaintext = decryptedPlain ?: throw (lastDecErr ?: IllegalArgumentException("Password errata"))
 
         val payload = JSONObject(plaintext.toString(Charsets.UTF_8))
         CryptoEngine.wipe(plaintext)

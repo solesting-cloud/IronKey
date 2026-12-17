@@ -151,21 +151,33 @@ private fun IronKeyRoot(activity: FragmentActivity, app: IronKeyApp, isDarkTheme
         return all.filter { it.category.trim().equals(folderFilter.trim(), ignoreCase = true) }
     }
 
+    var activeBackupImportPw by remember { mutableStateOf<String?>(null) }
+
     fun handleBackupImportUri(uri: Uri?) {
-        val pw = session.consumeSafPassword()
-        if (uri == null || pw == null) {
-            CryptoEngine.wipe(pw)
+        val consumed = session.consumeSafPassword()
+        val pwStr = consumed?.concatToString()?.takeIf { it.isNotEmpty() } ?: activeBackupImportPw
+        CryptoEngine.wipe(consumed)
+        if (uri == null) {
             return
         }
+        if (pwStr.isNullOrBlank()) {
+            showDialog(
+                "Password Mancante",
+                "Inserisci la password del file di backup prima di selezionare il file."
+            )
+            return
+        }
+        val pw = pwStr.toCharArray()
         busyMessage = "Decifratura backup IronKey..."
         activeBusyJob = scope.launch {
             try {
-                val res = withTimeout(25_000L) {
+                val res = withTimeout(30_000L) {
                     withContext(Dispatchers.IO) {
                         BackupManager.importFromUri(activity, uri, pw)
                     }
                 }
                 res.onSuccess { imported ->
+                    activeBackupImportPw = null
                     withContext(Dispatchers.IO) {
                         val activeDao = session.dao() ?: error("Vault bloccato")
                         activeDao.upsertAll(imported)
@@ -187,7 +199,7 @@ private fun IronKeyRoot(activity: FragmentActivity, app: IronKeyApp, isDarkTheme
                 busyMessage = null
                 showDialog(
                     "Timeout Lettura File",
-                    "Il file non ha risposto entro 25 secondi. Scaricalo nella cartella Download del telefono e riprova."
+                    "Il file non ha risposto entro 30 secondi. Scaricalo nella cartella Download del telefono e riprova."
                 )
             } catch (t: Throwable) {
                 busyMessage = null
@@ -642,6 +654,7 @@ private fun IronKeyRoot(activity: FragmentActivity, app: IronKeyApp, isDarkTheme
                                         }
                                     },
                                     onImportIronKeyFile = { pw ->
+                                        activeBackupImportPw = pw.concatToString()
                                         session.prepareSafOperation(pw)
                                         builtInPickerMode = PickerFilterMode.BACKUP
                                     },
