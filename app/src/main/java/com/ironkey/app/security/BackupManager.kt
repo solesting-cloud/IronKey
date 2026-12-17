@@ -865,7 +865,7 @@ async function downloadUpdatedVaultHtml() {
         val jsonText = if (rawText.contains("ironkey-data", ignoreCase = true) || rawText.startsWith("<")) {
             val idPos = rawText.indexOf("ironkey-data", ignoreCase = true)
             require(idPos >= 0) { "File HTML non valido: dati IronKey non trovati" }
-            val jsonStart = rawText.indexOf('>', idPos)
+            val jsonStart = rawText.indexOf(">", idPos)
             require(jsonStart >= 0) { "Tag script IronKey non valido" }
             val actualStart = jsonStart + 1
             val end = rawText.indexOf("</script>", actualStart, ignoreCase = true)
