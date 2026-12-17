@@ -19,6 +19,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.ironkey.app.BuildConfig
 import com.ironkey.app.data.EntryType
 import com.ironkey.app.data.ExpiryStatus
 import com.ironkey.app.data.ExtraFieldsCodec
@@ -129,7 +130,7 @@ fun VaultListScreen(
                                 color = IronColors.CyanDim
                             ) {
                                 Text(
-                                    text = "v3.0",
+                                    text = "v${BuildConfig.VERSION_NAME}",
                                     style = MaterialTheme.typography.labelMedium,
                                     color = IronColors.CyanAccent,
                                     fontWeight = FontWeight.Bold,
